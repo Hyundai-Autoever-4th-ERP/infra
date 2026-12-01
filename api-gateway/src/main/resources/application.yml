@@ -15,6 +15,13 @@ spring:
                 allowed-headers: [Authorization, Content-Type, Accept]
                 allow-credentials: true
           routes:
+            - id: auth-docs
+              uri: ${AUTH_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/docs/auth
+                - Method=GET,HEAD
+              filters:
+                - SetPath=/v3/api-docs
             - id: auth
               uri: ${AUTH_SERVICE_URL:http://localhost:8081}
               predicates:
@@ -26,6 +33,13 @@ spring:
                 - Method=GET,HEAD
               filters:
                 - SetPath=/actuator/health
+            - id: item-docs
+              uri: ${ITEM_SERVICE_URL:http://localhost:8082}
+              predicates:
+                - Path=/docs/item
+                - Method=GET,HEAD
+              filters:
+                - SetPath=/v3/api-docs
             - id: item
               uri: ${ITEM_SERVICE_URL:http://localhost:8082}
               predicates:
@@ -37,6 +51,13 @@ spring:
                 - Method=GET,HEAD
               filters:
                 - SetPath=/actuator/health
+            - id: inventory-docs
+              uri: ${INVENTORY_SERVICE_URL:http://localhost:8083}
+              predicates:
+                - Path=/docs/inventory
+                - Method=GET,HEAD
+              filters:
+                - SetPath=/v3/api-docs
             - id: inventory
               uri: ${INVENTORY_SERVICE_URL:http://localhost:8083}
               predicates:
@@ -48,6 +69,13 @@ spring:
                 - Method=GET,HEAD
               filters:
                 - SetPath=/actuator/health
+            - id: procurement-docs
+              uri: ${PROCUREMENT_SERVICE_URL:http://localhost:8084}
+              predicates:
+                - Path=/docs/procurement
+                - Method=GET,HEAD
+              filters:
+                - SetPath=/v3/api-docs
             - id: procurement
               uri: ${PROCUREMENT_SERVICE_URL:http://localhost:8084}
               predicates:
@@ -59,6 +87,13 @@ spring:
                 - Method=GET,HEAD
               filters:
                 - SetPath=/actuator/health
+            - id: sales-docs
+              uri: ${SALES_SERVICE_URL:http://localhost:8085}
+              predicates:
+                - Path=/docs/sales
+                - Method=GET,HEAD
+              filters:
+                - SetPath=/v3/api-docs
             - id: sales
               uri: ${SALES_SERVICE_URL:http://localhost:8085}
               predicates:
@@ -70,6 +105,13 @@ spring:
                 - Method=GET,HEAD
               filters:
                 - SetPath=/actuator/health
+            - id: notification-docs
+              uri: ${NOTIFICATION_SERVICE_URL:http://localhost:8086}
+              predicates:
+                - Path=/docs/notification
+                - Method=GET,HEAD
+              filters:
+                - SetPath=/v3/api-docs
             - id: notification
               uri: ${NOTIFICATION_SERVICE_URL:http://localhost:8086}
               predicates:
