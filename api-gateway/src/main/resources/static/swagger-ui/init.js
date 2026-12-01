@@ -1,23 +1,41 @@
-SwaggerUIBundle({
-  dom_id: '#swagger-ui',
-  urls: [
+const domains = [
     { name: '구매 (Procurement) · 백상준', url: '/docs/procurement' },
     { name: '사용자·인증 (User/Auth) · 백상준', url: '/docs/auth' },
     { name: '부품 (Item) · 송승준', url: '/docs/item' },
     { name: '재고 (Inventory) · 차원우', url: '/docs/inventory' },
     { name: '판매 (Sales) · 송승현', url: '/docs/sales' },
     { name: '알림 (Notification) · 송승준', url: '/docs/notification' }
-  ],
+  ];
+
+SwaggerUIBundle({
+  dom_id: '#swagger-ui',
+  urls: domains,
   presets: [SwaggerUIBundle.presets.apis, SwaggerUIStandalonePreset],
   responseInterceptor(response) {
     if (new URL(response.url, window.location.href).pathname.startsWith('/docs/') && response.ok) {
       const spec = JSON.parse(response.text);
+      const domain = domains.find(entry => entry.url === new URL(response.url, window.location.href).pathname);
+      if (domain && spec.info) {
+        if (spec.info.title === 'OpenAPI definition') {
+          spec.info.title = domain.name.split(' · ')[0] + ' API';
+        }
+        if (!spec.info.description && Object.keys(spec.paths || {}).length === 0) {
+          spec.info.description = '현재 배포된 버전에 등록된 API가 없습니다.';
+        }
+      }
       spec.servers = [{ url: window.location.origin }];
       response.text = JSON.stringify(spec);
       response.data = response.text;
     }
     return response;
   },
+  onComplete() {
+    const brand = document.querySelector('.topbar-wrapper > .link');
+    if (brand) brand.textContent = '현대파츠 ERP';
+    const label = document.querySelector('.select-label > span');
+    if (label) label.textContent = '서비스';
+  },
+  deepLinking: true,
   layout: 'StandaloneLayout',
   validatorUrl: null
 });

@@ -1,0 +1,29 @@
+.swagger-ui .topbar {
+  background: #192d45;
+  padding: 12px 0;
+}
+.swagger-ui .topbar-wrapper > .link {
+  color: white;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -.03em;
+  white-space: nowrap;
+}
+.swagger-ui .topbar .download-url-wrapper .select-label select {
+  border-color: #829bb3;
+  border-radius: 5px;
+  min-height: 36px;
+}
+.swagger-ui .info { margin: 28px 0 20px; }
+.swagger-ui .info .title { font-size: clamp(24px, 4vw, 34px); }
+@media (max-width: 650px) {
+  .swagger-ui .topbar .topbar-wrapper {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 8px;
+  }
+  .swagger-ui .topbar .download-url-wrapper { grid-row: 2; grid-column: 1 / -1; }
+  .swagger-ui .topbar .select-label { width: 100%; }
+  .swagger-ui .topbar .select-label select { min-width: 0; }
+  .swagger-ui .topbar .dark-mode-toggle { grid-row: 1; grid-column: 2; }
+}
