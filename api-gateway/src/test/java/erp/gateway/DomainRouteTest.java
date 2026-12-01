@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -40,6 +41,15 @@ class DomainRouteTest {
             properties.add(domain.toUpperCase(java.util.Locale.ROOT) + "_SERVICE_URL",
                     () -> "http://127.0.0.1:" + upstream.getAddress().getPort());
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"auth", "item", "inventory", "procurement", "sales", "notification"})
+    void servesDomainSpec(String domain, @LocalServerPort int port) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/docs/" + domain)).GET().build();
+        var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode());
+        assertEquals(domain + " /v3/api-docs", response.body());
     }
 
     @AfterAll

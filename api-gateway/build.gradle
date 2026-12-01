@@ -12,6 +12,7 @@ dependencies {
     implementation platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES)
     implementation platform('org.springframework.cloud:spring-cloud-dependencies:2025.1.2')
     implementation 'org.springframework.cloud:spring-cloud-starter-gateway-server-webflux'
+    runtimeOnly 'org.webjars:swagger-ui:5.32.14'
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'

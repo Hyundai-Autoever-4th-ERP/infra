@@ -16,6 +16,8 @@ flowchart LR
 
 예를 들어 부품 목록 요청인 `GET /api/v1/items`는 NGINX에서 HTTPS 연결을 처리한 뒤 Gateway로 전달된다. Gateway는 요청 경로에 따라 `erp-item:8082`로 전달하며, 브라우저의 교차 출처 요청(CORS)도 여기서 관리한다. 개발 환경에서는 서비스마다 컨테이너와 데이터베이스를 분리하고, EC2와 RDS 인스턴스는 공유한다. [Gateway 라우팅](api-gateway/src/main/resources/application.yml) · [개발 서버 Compose](compose.dev.yaml)
 
+개발 서버의 [통합 Swagger UI](https://3.35.239.80/swagger-ui/index.html)에서 도메인을 선택하면 해당 서비스의 API를 확인하고 호출할 수 있다. 로컬 Gateway도 같은 경로를 사용한다.
+
 ## 빌드와 배포
 
 - **도메인 CI** — Jenkins가 임시 PostgreSQL을 준비하고 해당 저장소의 Gradle 테스트와 빌드를 실행한다. 여섯 저장소가 같은 파이프라인을 사용한다. [공통 파이프라인](vars/erpService.groovy)

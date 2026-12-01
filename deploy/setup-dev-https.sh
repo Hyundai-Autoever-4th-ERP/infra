@@ -28,7 +28,7 @@ server {
     ssl_certificate /etc/letsencrypt/live/3.35.239.80/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/3.35.239.80/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
-    location ~ ^/(api|health)/ {
+    location ~ ^/(api|health|docs|swagger-ui|webjars/swagger-ui)/ {
         proxy_pass http://127.0.0.1:8080;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
