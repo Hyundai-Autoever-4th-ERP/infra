@@ -1,16 +1,3 @@
-// 문서에 기록된 컨테이너 주소 대신 브라우저가 접속한 Gateway로 요청한다.
-function gatewayServer() {
-  return {
-    statePlugins: {
-      spec: {
-        wrapActions: {
-          updateJson: original => spec => original({ ...spec, servers: [{ url: '/' }] })
-        }
-      }
-    }
-  };
-}
-
 SwaggerUIBundle({
   dom_id: '#swagger-ui',
   urls: [
@@ -22,7 +9,15 @@ SwaggerUIBundle({
     { name: '알림', url: '/docs/notification' }
   ],
   presets: [SwaggerUIBundle.presets.apis, SwaggerUIStandalonePreset],
-  plugins: [gatewayServer],
+  responseInterceptor(response) {
+    if (new URL(response.url, window.location.href).pathname.startsWith('/docs/') && response.ok) {
+      const spec = JSON.parse(response.text);
+      spec.servers = [{ url: window.location.origin }];
+      response.text = JSON.stringify(spec);
+      response.data = response.text;
+    }
+    return response;
+  },
   layout: 'StandaloneLayout',
   validatorUrl: null
 });
