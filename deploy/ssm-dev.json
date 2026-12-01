@@ -1,0 +1,34 @@
+{
+  "schemaVersion": "2.2",
+  "description": "Update one ERP development container",
+  "parameters": {
+    "service": {
+      "type": "String",
+      "allowedValues": [
+        "erp-auth",
+        "erp-item",
+        "erp-inventory",
+        "erp-procurement",
+        "erp-sales",
+        "erp-notification",
+        "api-gateway"
+      ]
+    },
+    "digest": {
+      "type": "String",
+      "allowedPattern": "^sha256:[0-9a-f]{64}$"
+    }
+  },
+  "mainSteps": [
+    {
+      "action": "aws:runShellScript",
+      "name": "Deploy",
+      "inputs": {
+        "timeoutSeconds": "420",
+        "runCommand": [
+          "/opt/erp/deploy-service.sh \"{{ service }}\" \"{{ digest }}\""
+        ]
+      }
+    }
+  ]
+}

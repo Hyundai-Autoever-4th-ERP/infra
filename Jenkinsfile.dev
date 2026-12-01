@@ -1,0 +1,59 @@
+pipeline {
+    agent { label 'erp-docker' }
+    options {
+        disableConcurrentBuilds()
+        timeout(time: 30, unit: 'MINUTES')
+        skipDefaultCheckout(true)
+    }
+    parameters {
+        choice(name: 'SERVICE', choices: ['api-gateway', 'erp-auth', 'erp-item', 'erp-inventory', 'erp-procurement', 'erp-sales', 'erp-notification'], description: '개발 EC2에 배포할 서비스')
+        string(name: 'REVISION', defaultValue: '', description: '도메인 develop에 머지된 전체 커밋 SHA. Gateway는 infra main 또는 develop.')
+    }
+    stages {
+        stage('Select revision') {
+            steps {
+                deleteDir()
+                checkout scm
+                script {
+                    if (!(params.REVISION ==~ /[0-9a-f]{40}/)) { error('40자리 커밋 SHA를 입력하세요.') }
+                    def repo = params.SERVICE == 'api-gateway' ? 'infra' : params.SERVICE
+                    dir('source') {
+                        checkout scmGit(branches: [[name: params.REVISION]], userRemoteConfigs: [[credentialsId: 'erp-ci-reader', url: "https://github.com/Hyundai-Autoever-4th-ERP/${repo}.git"]])
+                        sh '''
+                            test "$(git rev-parse HEAD)" = "$REVISION"
+                            git merge-base --is-ancestor "$REVISION" origin/develop ||
+                              { test "$SERVICE" = api-gateway && git merge-base --is-ancestor "$REVISION" origin/main; }
+                        '''
+                    }
+                    currentBuild.description = "${params.SERVICE} ${params.REVISION.take(8)}"
+                }
+            }
+        }
+        stage('Test, publish and deploy') {
+            steps {
+                dir('source') {
+                    sh '''
+                        set -eu
+                        export ERP_SERVICE="$SERVICE" BRANCH_NAME=develop DEV_TAG_PREFIX=manual-
+                        if [ "$SERVICE" = api-gateway ]; then
+                            export LOCAL_IMAGE="erp-gateway:dev-$BUILD_NUMBER-$REVISION"
+                            trap 'docker image rm "$LOCAL_IMAGE" >/dev/null 2>&1 || true' EXIT
+                            docker build -t "$LOCAL_IMAGE" -f api-gateway/Dockerfile .
+                            sh ci/check-gateway.sh "$LOCAL_IMAGE"
+                        else
+                            sh ../resources/erp/db-build.sh
+                        fi
+                        sh ../resources/erp/deploy-dev.sh
+                    '''
+                }
+            }
+        }
+        stage('Swagger Execute') {
+            when { expression { params.SERVICE == 'api-gateway' } }
+            steps {
+                sh """docker run --rm -i --init --shm-size=256m mcr.microsoft.com/playwright:v1.56.1-noble \
+                    sh -ec 'cd /tmp && npm install --ignore-scripts --no-audit --no-fund playwright@1.56.1 >/dev/null && node -' < ci/check-swagger.cjs"""
+            }
+        }
+    }
+}

@@ -10,9 +10,6 @@ services:
       SALES_SERVICE_URL: http://erp-sales:8085
       NOTIFICATION_SERVICE_URL: http://erp-notification:8086
       ERP_FRONTEND_ORIGINS: ${ERP_FRONTEND_ORIGINS:-http://localhost:5173,http://localhost:3000}
-      SPRING_CONFIG_ADDITIONAL_LOCATION: file:/app/config/application.yml
-    volumes:
-      - ./api-gateway/src/main/resources/application.yml:/app/config/application.yml:ro
     ports:
       - "${GATEWAY_BIND:-127.0.0.1}:8080:8080"
     restart: unless-stopped
