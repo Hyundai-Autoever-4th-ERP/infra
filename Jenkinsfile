@@ -9,6 +9,21 @@ pipeline {
         booleanParam(name: 'DEPLOY', defaultValue: false, description: 'main 빌드를 ECR에 올리고 시연 클러스터의 기존 Gateway를 갱신')
     }
     stages {
+        stage('Validate domain pipelines') {
+            steps {
+                script {
+                    def library = readFile('vars/erpService.groovy').trim()
+                    // The validator accepts a top-level pipeline, without the shared-library method.
+                    def body = library.substring(library.indexOf('{') + 1, library.lastIndexOf('}'))
+                    writeFile(file: '.erp-service.pipeline', text: body)
+                    for (def file : ['.erp-service.pipeline', 'Jenkinsfile.dev', 'Jenkinsfile.sql']) {
+                        if (!validateDeclarativePipeline(path: file)) {
+                            error("파이프라인 문법 검사 실패: ${file}")
+                        }
+                    }
+                }
+            }
+        }
         stage('Build') {
             steps {
                 script {

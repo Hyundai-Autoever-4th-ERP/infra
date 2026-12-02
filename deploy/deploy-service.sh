@@ -148,6 +148,28 @@ if [ "$operation" != deploy ]; then
     esac
     exit 0
 fi
+if [ "$service" = erp-auth ]; then
+    credentials=/opt/erp/smoke-headers/auth-login.json
+    if [ ! -r "$credentials" ] || [ ! -s "$credentials" ]; then
+        echo "Auth login check requires $credentials (checked before container replacement)" >&2
+        exit 1
+    fi
+    python3 - "$credentials" <<'PYTHON'
+import json
+import sys
+try:
+    with open(sys.argv[1]) as source:
+        account = json.load(source)
+    valid = isinstance(account, dict) and all(
+        isinstance(account.get(field), str) and account[field].strip()
+        for field in ("employeeNumber", "password")
+    )
+except (OSError, ValueError):
+    valid = False
+if not valid:
+    sys.exit("Auth login check requires valid account JSON (checked before container replacement)")
+PYTHON
+fi
 export DOCKER_CONFIG
 DOCKER_CONFIG=$(mktemp -d)
 trap 'rm -rf "$DOCKER_CONFIG"; observe after' EXIT

@@ -57,3 +57,9 @@ Auth 배포 전 EC2의 `/opt/erp/.env`에 개발 전용 `JWT_SECRET`을 설정�
 . ./registry.env
 ./list-old-images.py "$DEV_ECR_REGISTRY"
 ```
+
+### Jenkins 실패 확인
+
+도메인 및 infra의 main·develop 빌드, 개발 배포와 SQL 재기동 잡은 실패 시 빌드 설명에 원인을 표시한다. Jenkinsfile 컴파일 오류는 단계 실행 전에 발생하므로 컨트롤러의 `jenkins/init.groovy.d/erp-failure-summary.groovy`가 완료 이벤트에서 처리한다. 컨트롤러 재구축 시 이 파일을 `JENKINS_HOME/init.groovy.d/`에 설치한다. 분류되지 않은 오류는 해당 빌드의 Console Output에서 확인한다.
+
+infra 빌드는 Gateway 이미지를 만들기 전에 도메인 공통 파이프라인, 개발 배포, SQL 재기동 파이프라인을 현재 Jenkins의 Declarative 검사기로 확인한다. Auth 배포는 검증 계정 파일을 먼저 읽어 필수 필드를 확인한 뒤 컨테이너 교체를 진행한다.
