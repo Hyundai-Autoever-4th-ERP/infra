@@ -19,28 +19,12 @@ printf '%s\n' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'
 # Root-owned host configuration. The repository and registry are fixed on this host.
 . ./registry.env
 image="${DEV_ECR_REGISTRY:?}/$service@$digest"
-export DOCKER_CONFIG
-DOCKER_CONFIG=$(mktemp -d)
-trap 'rm -rf "$DOCKER_CONFIG"' EXIT
-aws ecr get-login-password --region "${AWS_REGION:?}" > "$DOCKER_CONFIG/password"
-docker login --username AWS --password-stdin "$DEV_ECR_REGISTRY" < "$DOCKER_CONFIG/password"
-rm "$DOCKER_CONFIG/password"
-docker pull "$image"
 touch deployed.env
 compose() { docker compose --env-file .env --env-file deployed.env -f compose.dev.yaml "$@"; }
 export "$image_key=$image"
 compose_service=$service
 [ "$service" != api-gateway ] || compose_service=gateway
 old_id=$(compose ps -q "$compose_service")
-old_image=''
-if [ -n "$old_id" ]; then
-    old_id_image=$(docker inspect -f '{{.Image}}' "$old_id")
-    old_image=$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$old_id_image" | head -n 1)
-    if [ -z "$old_image" ]; then
-        old_image="erp-rollback/$service:${old_id_image#sha256:}"
-        docker tag "$old_id_image" "$old_image"
-    fi
-fi
 healthy() {
     for attempt in $(seq 1 45); do
         if curl -fsS --max-time 2 "http://127.0.0.1:$port/actuator/health" 2>/dev/null | grep -Eq '"status"[[:space:]]*:[[:space:]]*"UP"'; then return 0; fi
@@ -48,10 +32,61 @@ healthy() {
     done
     return 1
 }
-if compose up -d --no-deps "$compose_service" && healthy && /opt/erp/check-dev-api.sh "$service"; then
+record_image() {
     awk -F= -v key="$image_key" '$1 != key' deployed.env > deployed.env.tmp
-    printf '%s=%s\n' "$image_key" "$image" >> deployed.env.tmp
+    printf '%s=%s\n' "$image_key" "$1" >> deployed.env.tmp
     mv deployed.env.tmp deployed.env
+}
+operation=${3:-deploy}
+release=${4:-none}
+receipt=.gateway-release
+if [ "$operation" = rollback ]; then
+    test "$service" = api-gateway && test "$release" != none || exit 2
+    test -s "$receipt" || { echo "No matching release"; exit 1; }
+    read -r last_release candidate previous < "$receipt"
+    running=$(docker inspect -f '{{.Config.Image}}' "$old_id")
+    if [ "$release" != "$last_release" ] || [ "$image" != "$candidate" ] ||
+       [ "$running" != "$candidate" ] || ! grep -Fxq "$image_key=$candidate" deployed.env; then
+        echo "Release superseded; skipping rollback" >&2
+        exit 1
+    fi
+    test -n "$previous" && test "$previous" != "$candidate" || { echo "No distinct previous image"; exit 1; }
+    export "$image_key=$previous"
+    compose up -d --no-deps "$compose_service"
+    record_image "$previous"
+    rm -f "$receipt"
+    healthy && /opt/erp/check-dev-api.sh api-gateway || { echo "Restored image failed verification"; exit 1; }
+    echo "Restored $previous from $candidate"
+    exit 0
+fi
+test "$operation" = deploy
+export DOCKER_CONFIG
+DOCKER_CONFIG=$(mktemp -d)
+trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+aws ecr get-login-password --region "${AWS_REGION:?}" > "$DOCKER_CONFIG/password"
+docker login --username AWS --password-stdin "$DEV_ECR_REGISTRY" < "$DOCKER_CONFIG/password"
+rm "$DOCKER_CONFIG/password"
+docker pull "$image"
+old_image=''
+if [ -n "$old_id" ]; then
+    old_id_image=$(docker inspect -f '{{.Image}}' "$old_id")
+    previous_ref=$(docker inspect -f '{{.Config.Image}}' "$old_id")
+    case "$previous_ref" in
+        *@sha256:*) old_image=$previous_ref ;;
+        *) old_image=$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$old_id_image" | head -n 1) ;;
+    esac
+    if [ -z "$old_image" ]; then
+        old_image="erp-rollback/$service:${old_id_image#sha256:}"
+        docker tag "$old_id_image" "$old_image"
+    fi
+fi
+if [ "$service" = api-gateway ]; then rm -f "$receipt"; fi
+if compose up -d --no-deps "$compose_service" && healthy && /opt/erp/check-dev-api.sh "$service"; then
+    record_image "$image"
+    if [ "$service" = api-gateway ] && [ "$release" != none ]; then
+        printf '%s %s %s\n' "$release" "$image" "$old_image" > "$receipt.tmp"
+        mv "$receipt.tmp" "$receipt"
+    fi
     exit 0
 fi
 if [ -n "$old_image" ]; then

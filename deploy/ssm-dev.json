@@ -17,6 +17,19 @@
     "digest": {
       "type": "String",
       "allowedPattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "operation": {
+      "type": "String",
+      "default": "deploy",
+      "allowedValues": [
+        "deploy",
+        "rollback"
+      ]
+    },
+    "release": {
+      "type": "String",
+      "default": "none",
+      "allowedPattern": "^(none|[0-9a-f]{32})$"
     }
   },
   "mainSteps": [
@@ -26,7 +39,7 @@
       "inputs": {
         "timeoutSeconds": "420",
         "runCommand": [
-          "/opt/erp/deploy-service.sh \"{{ service }}\" \"{{ digest }}\""
+          "/opt/erp/deploy-service.sh \"{{ service }}\" \"{{ digest }}\" \"{{ operation }}\" \"{{ release }}\""
         ]
       }
     }
