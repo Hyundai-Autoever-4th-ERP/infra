@@ -1,5 +1,5 @@
 const domains = [
-    { name: '구매 (Procurement) · 백상준', url: '/docs/procurement' },
+    { name: '구매 (Procurement) · 송승현', url: '/docs/procurement' },
     { name: '사용자·인증 (User/Auth) · 백상준', url: '/docs/auth' },
     { name: '부품 (Item) · 송승준', url: '/docs/item' },
     { name: '재고 (Inventory) · 차원우', url: '/docs/inventory' },

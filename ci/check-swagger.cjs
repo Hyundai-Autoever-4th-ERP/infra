@@ -8,7 +8,7 @@ async function checkSwagger() {
     const page = await browser.newPage();
     await page.goto(new URL('/swagger-ui/index.html', base).href);
     const definitions = page.locator('.topbar select');
-    await definitions.selectOption({ label: '구매 (Procurement) · 백상준' });
+    await definitions.selectOption({ label: '구매 (Procurement) · 송승현' });
     const vendors = page.locator('.opblock-get').filter({
       has: page.locator('[data-path="/api/v1/vendors"]'),
     });
