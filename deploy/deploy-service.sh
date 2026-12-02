@@ -40,6 +40,24 @@ record_image() {
 operation=${3:-deploy}
 release=${4:-none}
 receipt=.gateway-release
+observe() {
+    echo "[$service $operation $1]"
+    timeout 15 ./observe-dev.sh || echo "Observation incomplete" >&2
+}
+# Rotate only after acceptance. Rechecking the same digest preserves the prior pin.
+pin_accepted() {
+    accepted=$(docker image inspect -f '{{.Id}}' "$1")
+    current=$(docker image ls --no-trunc -q "erp-rollback/$service:accepted")
+    if [ "$accepted" = "$current" ]; then return 0; fi
+    previous_id=$current
+    if [ -z "$previous_id" ] && [ -n "$2" ] && [ "$2" != - ]; then
+        previous_id=$(docker image inspect -f '{{.Id}}' "$2")
+    fi
+    if [ -n "$previous_id" ] && [ "$previous_id" != "$accepted" ]; then
+        docker tag "$previous_id" "erp-rollback/$service:previous"
+    fi
+    docker tag "$accepted" "erp-rollback/$service:accepted"
+}
 if [ "$operation" = pending ]; then
     test "$service" = api-gateway
     if [ ! -s "$receipt" ]; then echo "No pending release"; exit 0; fi
@@ -61,6 +79,7 @@ if [ "$operation" = rollback ] || [ "$operation" = verify ]; then
         exit 1
     fi
     if [ "$operation" = verify ]; then
+        pin_accepted "$candidate" "$previous"
         printf '%s %s %s verified\n' "$release" "$candidate" "${previous:--}" > "$receipt.tmp"
         mv "$receipt.tmp" "$receipt"
         echo "Gateway verification recorded"
@@ -68,6 +87,8 @@ if [ "$operation" = rollback ] || [ "$operation" = verify ]; then
     fi
     test "$state" != verified || { echo "Release already verified"; exit 1; }
     test "$previous" != - && test -n "$previous" && test "$previous" != "$candidate" || { echo "No distinct previous image"; exit 1; }
+    observe before
+    trap 'observe after' EXIT
     export "$image_key=$previous"
     compose up -d --no-deps "$compose_service"
     record_image "$previous"
@@ -79,11 +100,12 @@ fi
 test "$operation" = deploy
 export DOCKER_CONFIG
 DOCKER_CONFIG=$(mktemp -d)
-trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+trap 'rm -rf "$DOCKER_CONFIG"; observe after' EXIT
+observe before
 aws ecr get-login-password --region "${AWS_REGION:?}" > "$DOCKER_CONFIG/password"
 docker login --username AWS --password-stdin "$DEV_ECR_REGISTRY" < "$DOCKER_CONFIG/password"
 rm "$DOCKER_CONFIG/password"
-docker pull "$image"
+docker pull --quiet "$image"
 old_image=''
 if [ -n "$old_id" ]; then
     old_id_image=$(docker inspect -f '{{.Image}}' "$old_id")
@@ -103,6 +125,8 @@ if compose up -d --no-deps "$compose_service" && healthy && /opt/erp/check-dev-a
     if [ "$service" = api-gateway ] && [ "$release" != none ]; then
         printf '%s %s %s pending\n' "$release" "$image" "${old_image:--}" > "$receipt.tmp"
         mv "$receipt.tmp" "$receipt"
+    else
+        pin_accepted "$image" "$old_image"
     fi
     exit 0
 fi

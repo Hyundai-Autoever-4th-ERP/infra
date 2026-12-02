@@ -1,4 +1,10 @@
 name: erp-dev
+x-dev-logging: &dev-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   gateway:
     image: ${GATEWAY_IMAGE:?Set GATEWAY_IMAGE}
@@ -12,6 +18,7 @@ services:
       ERP_FRONTEND_ORIGINS: ${ERP_FRONTEND_ORIGINS:-http://localhost:5173,http://localhost:3000}
     ports:
       - "${GATEWAY_BIND:-127.0.0.1}:8080:8080"
+    logging: *dev-logging
     restart: unless-stopped
   erp-auth:
     image: ${AUTH_IMAGE:-erp-auth:unreleased}
@@ -21,6 +28,7 @@ services:
       SPRING_DATASOURCE_URL: ${AUTH_DB_URL:?Set AUTH_DB_URL}
       SPRING_DATASOURCE_USERNAME: auth_app
       SPRING_DATASOURCE_PASSWORD: ${AUTH_DB_PASSWORD:?Set AUTH_DB_PASSWORD}
+    logging: *dev-logging
     restart: unless-stopped
   erp-item:
     image: ${ITEM_IMAGE:-erp-item:unreleased}
@@ -30,6 +38,7 @@ services:
       SPRING_DATASOURCE_URL: ${ITEM_DB_URL:?Set ITEM_DB_URL}
       SPRING_DATASOURCE_USERNAME: item_app
       SPRING_DATASOURCE_PASSWORD: ${ITEM_DB_PASSWORD:?Set ITEM_DB_PASSWORD}
+    logging: *dev-logging
     restart: unless-stopped
   erp-inventory:
     image: ${INVENTORY_IMAGE:-erp-inventory:unreleased}
@@ -39,6 +48,7 @@ services:
       SPRING_DATASOURCE_URL: ${INVENTORY_DB_URL:?Set INVENTORY_DB_URL}
       SPRING_DATASOURCE_USERNAME: inventory_app
       SPRING_DATASOURCE_PASSWORD: ${INVENTORY_DB_PASSWORD:?Set INVENTORY_DB_PASSWORD}
+    logging: *dev-logging
     restart: unless-stopped
   erp-procurement:
     image: ${PROCUREMENT_IMAGE:-erp-procurement:unreleased}
@@ -48,6 +58,7 @@ services:
       SPRING_DATASOURCE_URL: ${PROCUREMENT_DB_URL:?Set PROCUREMENT_DB_URL}
       SPRING_DATASOURCE_USERNAME: procurement_app
       SPRING_DATASOURCE_PASSWORD: ${PROCUREMENT_DB_PASSWORD:?Set PROCUREMENT_DB_PASSWORD}
+    logging: *dev-logging
     restart: unless-stopped
   erp-sales:
     image: ${SALES_IMAGE:-erp-sales:unreleased}
@@ -57,6 +68,7 @@ services:
       SPRING_DATASOURCE_URL: ${SALES_DB_URL:?Set SALES_DB_URL}
       SPRING_DATASOURCE_USERNAME: sales_app
       SPRING_DATASOURCE_PASSWORD: ${SALES_DB_PASSWORD:?Set SALES_DB_PASSWORD}
+    logging: *dev-logging
     restart: unless-stopped
   erp-notification:
     image: ${NOTIFICATION_IMAGE:-erp-notification:unreleased}
@@ -66,4 +78,5 @@ services:
       SPRING_DATASOURCE_URL: ${NOTIFICATION_DB_URL:?Set NOTIFICATION_DB_URL}
       SPRING_DATASOURCE_USERNAME: noti_app
       SPRING_DATASOURCE_PASSWORD: ${NOTIFICATION_DB_PASSWORD:?Set NOTIFICATION_DB_PASSWORD}
+    logging: *dev-logging
     restart: unless-stopped

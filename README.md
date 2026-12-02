@@ -43,3 +43,14 @@ Swagger 검사 중 Jenkins가 꺼지면 `erp-dev-release`에서 `api-gateway`와
 로컬 Compose는 Gateway와 PostgreSQL을 제공한다. 담당 도메인 앱은 각 저장소에서 실행하고, 통합 요청은 로컬 Gateway(`localhost:8080`)로 보낸다. [로컬 Compose](compose.yaml)
 
 팀원별 실행 방법과 개발 서버 기동 순서는 [인프라 운영 가이드](https://app.notion.com/p/4246da9ae26a8155865dc26bada91738)에 정리했다.
+
+### 개발 EC2 디스크와 메모리
+
+서비스를 교체할 때 Jenkins 콘솔에 가용 메모리, 스왑, 컨테이너별 사용량과 공급사 조회 시간이 기록된다. 컨테이너 로그는 다음 배포부터 10MB 파일 3개로 순환한다.
+
+배포 검증을 통과한 이미지는 서비스별로 로컬 태그 `erp-rollback/<서비스>:accepted`에 보관하고 이전 이미지는 `:previous`에 보관한다. Gateway는 Swagger 검증까지 통과해야 태그가 갱신된다. EC2의 /opt/erp에서 아래 명령으로 정리 후보를 조회할 수 있다. 두 보관 태그가 모두 생긴 서비스 중 생성 후 7일이 지난 이미지가 대상이며, 컨테이너와 배포·복구 기록에서 참조하는 이미지는 제외한다.
+
+```sh
+. ./registry.env
+./list-old-images.py "$DEV_ECR_REGISTRY"
+```

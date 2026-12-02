@@ -71,7 +71,10 @@ for attempt in $(seq 1 90); do
             echo "$operation completed: $ERP_SERVICE $(git rev-parse HEAD) $digest"
             exit 0 ;;
         None|Pending|InProgress|Delayed) sleep 5 ;;
-        *) echo "SSM $id: $status" >&2; exit 1 ;;
+        *)
+            echo "SSM $id: $status" >&2
+            aws_cli ssm list-command-invocations --region "$AWS_REGION" --command-id "$id" --details --query 'CommandInvocations[0].CommandPlugins[0].Output' --output text >&2
+            exit 1 ;;
     esac
 done
 echo "SSM $id timed out" >&2
