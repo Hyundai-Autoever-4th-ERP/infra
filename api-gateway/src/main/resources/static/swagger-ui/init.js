@@ -39,8 +39,6 @@ SwaggerUIBundle({
     return response;
   },
   onComplete() {
-    const brand = document.querySelector('.topbar-wrapper > .link');
-    if (brand) brand.textContent = '현대파츠 ERP';
     const label = document.querySelector('.select-label > span');
     if (label) label.textContent = '서비스';
   },

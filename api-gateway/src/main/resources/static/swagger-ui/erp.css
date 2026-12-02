@@ -3,13 +3,6 @@ body { margin: 0; }
   background: #282b2e;
   padding: 6px 0;
 }
-.swagger-ui .topbar-wrapper > .link {
-  color: white;
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: -.03em;
-  white-space: nowrap;
-}
 .swagger-ui .topbar .download-url-wrapper .select-label select {
   border: 1px solid #888;
   border-radius: 5px;
