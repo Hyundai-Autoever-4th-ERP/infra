@@ -44,12 +44,13 @@ if [ ! -f gradlew ]; then
     echo 'PostgreSQL connection verified. No application source yet.'
     exit 0
 fi
-if [ "$domain" = auth ]; then
-    JWT_SECRET=$(openssl rand -hex 32)
-    export JWT_SECRET
-else
-    unset JWT_SECRET
-fi
+case "$domain" in
+    auth|item|noti)
+        JWT_SECRET=$(openssl rand -hex 32)
+        export JWT_SECRET
+        ;;
+    *) unset JWT_SECRET ;;
+esac
 git archive HEAD > "$tmp/source.tar"
 # Only the two long-lived branches retain Gradle downloads across builds.
 set --
