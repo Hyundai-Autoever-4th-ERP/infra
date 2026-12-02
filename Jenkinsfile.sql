@@ -18,7 +18,7 @@ pipeline {
                     }
                 }
                 withCredentials([usernamePassword(credentialsId: 'erp-ci-reader', usernameVariable: 'GH_USER', passwordVariable: 'GH_PASSWORD')]) {
-                    sh 'python3 infra/ci/list-sql-prs.py > open-prs'
+                    sh 'docker run --rm -i -e GH_PASSWORD python:3.13-alpine python - < infra/ci/list-sql-prs.py > open-prs'
                 }
             }
         }
