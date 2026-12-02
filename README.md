@@ -36,6 +36,9 @@ Swagger 검사 중 Jenkins가 꺼지면 `erp-dev-release`에서 `api-gateway`와
 
 최초 적용 시 운영자는 EC2의 `/opt/erp`에 이 버전의 `compose.dev.yaml`, `deploy-service.sh`, `check-dev-api.sh`를 설치하고 두 스크립트에 실행 권한을 준다. SSM 문서 `ERP-DeployServiceDev`의 기본 버전을 [서비스 허용 목록](deploy/ssm-dev.json)과 맞춘다. Jenkins Job은 infra의 main에서 `Jenkinsfile.dev`를 읽도록 설정한다.
 
+Auth 배포 전 EC2의 `/opt/erp/.env`에 개발 전용 `JWT_SECRET`을 설정한다. 이 키는 재배포 후에도 유지한다. 로그인 검사는 `/opt/erp/smoke-headers/auth-login.json`에서 검증용 일반 계정의 `employeeNumber`와 `password`를 읽는다. 이 파일은 root 전용(0600)으로 보관한다. 알림 이벤트 연동 시 `NOTIFICATION_PUBLISHERS`에는 발행을 허용한 서비스의 토큰 주체만 쉼표로 구분해 지정한다.
+
+
 팀 연동 중 개발 EC2에서 [observe-dev.sh](deploy/observe-dev.sh)를 실행하면 가용 메모리, 스왑, 컨테이너별 사용량, 공급사 API 응답 시간을 한 번에 볼 수 있다.
 
 ## 로컬 개발

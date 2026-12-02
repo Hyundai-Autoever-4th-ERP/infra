@@ -49,7 +49,11 @@ def call(String service) {
                         env.LOCAL_IMAGE = "${service}:ci-${env.GIT_COMMIT}-${env.BUILD_NUMBER}"
                     }
                     withEnv(["DEPLOYMENT_NAME=${service}", "CONTAINER_NAME=${service}"]) {
-                        if (!params.EKS_DIGEST?.trim()) { sh 'docker build -t "$LOCAL_IMAGE" .' }
+                        script {
+                            if (!params.EKS_DIGEST?.trim()) {
+                                sh 'docker build -t "$LOCAL_IMAGE" .'
+                            }
+                        }
                         sh(script: libraryResource('erp/deploy-image.sh'))
                     }
                 }

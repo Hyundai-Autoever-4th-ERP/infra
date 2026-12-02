@@ -7,20 +7,22 @@ trap 'rm -f "$tmp"' EXIT
 
 check_domain() {
     name=$1
+    method=get
     route=
     case "$name" in
         procurement) route=/api/v1/vendors ;;
         item) route=/api/v1/items ;;
         notification) route=/api/v1/notifications ;;
-        auth|inventory|sales) ;;
+        auth) route=/api/auth/login; method=post ;;
+        inventory|sales) ;;
         *) echo "Unknown domain: $name" >&2; return 1 ;;
     esac
     curl -fsS --max-time 10 "$base/docs/$name" > "$tmp" || return 1
-    result=$(python3 - "$tmp" "$name" "$route" <<'PY'
+    result=$(python3 - "$tmp" "$name" "$route" "$method" <<'PY'
 import json
 import sys
 
-filename, domain, route = sys.argv[1:]
+filename, domain, route, method = sys.argv[1:]
 with open(filename) as source:
     spec = json.load(source)
 paths = spec.get("paths")
@@ -28,8 +30,8 @@ if not spec.get("openapi") or not isinstance(paths, dict):
     sys.exit(f"{domain}: invalid OpenAPI document")
 if not paths:
     print("empty")
-elif not route or "get" not in paths.get(route, {}):
-    sys.exit(f"{domain}: configure a documented read-only smoke request before deployment")
+elif not route or method not in paths.get(route, {}):
+    sys.exit(f"{domain}: configure a documented smoke request before deployment")
 else:
     print("ready")
 PY
@@ -41,6 +43,26 @@ PY
         fi
         echo "$name: no deployed API to verify" >&2
         return 1
+    fi
+    if [ "$name" = auth ]; then
+        credentials=/opt/erp/smoke-headers/auth-login.json
+        if [ ! -s "$credentials" ]; then
+            echo "Auth login check requires $credentials" >&2
+            return 1
+        fi
+        code=$(curl -sS --max-time 10 -H 'Content-Type: application/json' \
+            --data-binary "@$credentials" -o "$tmp" -w '%{http_code}' "$base$route") || return 1
+        [ "$code" = 200 ] || { echo "auth: login returned $code" >&2; return 1; }
+        python3 - "$tmp" "$credentials" <<'PYTHON' || return 1
+import json, sys
+with open(sys.argv[1]) as response, open(sys.argv[2]) as request:
+    body, expected = json.load(response), json.load(request)
+token = body.get("accessToken")
+if not isinstance(token, str) or not token.strip() or body.get("employeeNumber") != expected["employeeNumber"]:
+    sys.exit("Auth login response missing token or account mismatch")
+PYTHON
+        echo "auth: login returned 200 and issued an access token"
+        return 0
     fi
     # Optional root-owned file containing a test account's Authorization header.
     header="/opt/erp/smoke-headers/$name"
