@@ -23,7 +23,9 @@
       "default": "deploy",
       "allowedValues": [
         "deploy",
-        "rollback"
+        "rollback",
+        "pending",
+        "verify"
       ]
     },
     "release": {

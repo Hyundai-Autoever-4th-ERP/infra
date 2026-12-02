@@ -40,17 +40,34 @@ record_image() {
 operation=${3:-deploy}
 release=${4:-none}
 receipt=.gateway-release
-if [ "$operation" = rollback ]; then
+if [ "$operation" = pending ]; then
+    test "$service" = api-gateway
+    if [ ! -s "$receipt" ]; then echo "No pending release"; exit 0; fi
+    read -r token candidate previous state < "$receipt"
+    if [ "$state" = verified ]; then echo "No pending release"; exit 0; fi
+    test "$(docker inspect -f '{{.Config.Image}}' "$old_id")" = "$candidate"
+    grep -Fxq "$image_key=$candidate" deployed.env
+    echo "PENDING ${candidate##*@} $token"
+    exit 0
+fi
+if [ "$operation" = rollback ] || [ "$operation" = verify ]; then
     test "$service" = api-gateway && test "$release" != none || exit 2
     test -s "$receipt" || { echo "No matching release"; exit 1; }
-    read -r last_release candidate previous < "$receipt"
+    read -r last_release candidate previous state < "$receipt"
     running=$(docker inspect -f '{{.Config.Image}}' "$old_id")
     if [ "$release" != "$last_release" ] || [ "$image" != "$candidate" ] ||
        [ "$running" != "$candidate" ] || ! grep -Fxq "$image_key=$candidate" deployed.env; then
         echo "Release superseded; skipping rollback" >&2
         exit 1
     fi
-    test -n "$previous" && test "$previous" != "$candidate" || { echo "No distinct previous image"; exit 1; }
+    if [ "$operation" = verify ]; then
+        printf '%s %s %s verified\n' "$release" "$candidate" "${previous:--}" > "$receipt.tmp"
+        mv "$receipt.tmp" "$receipt"
+        echo "Gateway verification recorded"
+        exit 0
+    fi
+    test "$state" != verified || { echo "Release already verified"; exit 1; }
+    test "$previous" != - && test -n "$previous" && test "$previous" != "$candidate" || { echo "No distinct previous image"; exit 1; }
     export "$image_key=$previous"
     compose up -d --no-deps "$compose_service"
     record_image "$previous"
@@ -84,7 +101,7 @@ if [ "$service" = api-gateway ]; then rm -f "$receipt"; fi
 if compose up -d --no-deps "$compose_service" && healthy && /opt/erp/check-dev-api.sh "$service"; then
     record_image "$image"
     if [ "$service" = api-gateway ] && [ "$release" != none ]; then
-        printf '%s %s %s\n' "$release" "$image" "$old_image" > "$receipt.tmp"
+        printf '%s %s %s pending\n' "$release" "$image" "${old_image:--}" > "$receipt.tmp"
         mv "$receipt.tmp" "$receipt"
     fi
     exit 0

@@ -28,6 +28,12 @@ flowchart LR
 
 Jenkins의 `erp-dev-release`에서 서비스와 전체 커밋 SHA를 선택한다. 도메인은 `develop`에 머지된 커밋, Gateway는 `infra`의 `main` 또는 `develop`에 포함된 커밋을 사용한다. 실패한 빌드에서는 배포를 중단한다. 배포 이력에는 서비스, 커밋, ECR digest가 남는다. [Jenkinsfile.dev](Jenkinsfile.dev)
 
+Swagger 검사 중 Jenkins가 꺼지면 `erp-dev-release`에서 `api-gateway`와 `RECHECK_GATEWAY`를 선택한다. 커밋 입력 없이 현재 검증 대기 중인 배포만 확인한다.
+
+`erp-sql-restart`는 Jenkins 기동 중 10분마다 여섯 도메인의 팀 브랜치 PR을 조회한다. 앱 리소스의 SQL이 변경된 PR은 임시 PostgreSQL에서 앱을 두 번 기동하고 업무 데이터와 시드 행이 유지되는지 검사한다. 결과는 이 잡의 콘솔에서 확인한다.
+
+도메인 `main`의 기본 배포 대상은 개발 EC2다. EKS 시연은 `DEPLOY`를 선택한다. 개발 EC2 단계를 건너뛰며, `EKS_DIGEST`에 검증한 이미지 digest를 입력하면 해당 서비스의 ECR에서 확인한 뒤 그 이미지로 배포한다.
+
 최초 적용 시 운영자는 EC2의 `/opt/erp`에 이 버전의 `compose.dev.yaml`, `deploy-service.sh`, `check-dev-api.sh`를 설치하고 두 스크립트에 실행 권한을 준다. SSM 문서 `ERP-DeployServiceDev`의 기본 버전을 [서비스 허용 목록](deploy/ssm-dev.json)과 맞춘다. Jenkins Job은 infra의 main에서 `Jenkinsfile.dev`를 읽도록 설정한다.
 
 팀 연동 중 개발 EC2에서 [observe-dev.sh](deploy/observe-dev.sh)를 실행하면 가용 메모리, 스왑, 컨테이너별 사용량, 공급사 API 응답 시간을 한 번에 볼 수 있다.

@@ -5,6 +5,7 @@ def call(String service) {
             disableConcurrentBuilds()
         }
         parameters {
+            string(name: 'EKS_DIGEST', defaultValue: '', description: '시연에 사용할 검증된 ECR 이미지 sha256 digest (비우면 현재 main 빌드 사용)')
             booleanParam(name: 'DEPLOY', defaultValue: false, description: 'main 빌드 성공 후 시연 클러스터 배포')
         }
         stages {
@@ -22,7 +23,7 @@ def call(String service) {
                     beforeAgent true
                     allOf {
                         branch 'main'
-                        expression { env.DEV_INSTANCE_ID?.trim() }
+                        expression { !params.DEPLOY && env.DEV_INSTANCE_ID?.trim() }
                     }
                 }
                 agent { label 'erp-ci-db' }
@@ -48,7 +49,7 @@ def call(String service) {
                         env.LOCAL_IMAGE = "${service}:ci-${env.GIT_COMMIT}-${env.BUILD_NUMBER}"
                     }
                     withEnv(["DEPLOYMENT_NAME=${service}", "CONTAINER_NAME=${service}"]) {
-                        sh 'docker build -t "$LOCAL_IMAGE" .'
+                        if (!params.EKS_DIGEST?.trim()) { sh 'docker build -t "$LOCAL_IMAGE" .' }
                         sh(script: libraryResource('erp/deploy-image.sh'))
                     }
                 }

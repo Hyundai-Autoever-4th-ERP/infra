@@ -13,7 +13,12 @@ esac
 operation=${1:-deploy}
 parameters="service=$ERP_SERVICE"
 case "$operation" in
-rollback)
+pending)
+    test "$ERP_SERVICE" = api-gateway
+    digest=sha256:$(printf '%064d' 0)
+    release=none
+    ;;
+rollback|verify)
     test "$ERP_SERVICE" = api-gateway
     read -r digest release < ../.gateway-receipt
     ;;
@@ -52,7 +57,17 @@ for attempt in $(seq 1 90); do
     status=$(aws_cli ssm list-command-invocations --region "$AWS_REGION" --command-id "$id" --instance-id "$DEV_INSTANCE_ID" --query 'CommandInvocations[0].Status' --output text)
     case "$status" in
         Success)
-            aws_cli ssm list-command-invocations --region "$AWS_REGION" --command-id "$id" --details --query 'CommandInvocations[0].CommandPlugins[0].Output' --output text
+            output=$(aws_cli ssm list-command-invocations --region "$AWS_REGION" --command-id "$id" --details --query 'CommandInvocations[0].CommandPlugins[0].Output' --output text)
+            printf '%s\n' "$output"
+            if [ "$operation" = pending ]; then
+                if printf '%s\n' "$output" | grep -Fxq 'No pending release'; then
+                    rm -f ../.gateway-receipt
+                else
+                    receipt=$(printf '%s\n' "$output" | sed -n 's/^PENDING //p')
+                    printf '%s\n' "$receipt" | grep -Eq '^sha256:[0-9a-f]{64} [0-9a-f]{32}$'
+                    printf '%s\n' "$receipt" > ../.gateway-receipt
+                fi
+            fi
             echo "$operation completed: $ERP_SERVICE $(git rev-parse HEAD) $digest"
             exit 0 ;;
         None|Pending|InProgress|Delayed) sleep 5 ;;

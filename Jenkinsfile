@@ -5,6 +5,7 @@ pipeline {
         timeout(time: 20, unit: 'MINUTES')
     }
     parameters {
+        string(name: 'EKS_DIGEST', defaultValue: '', description: '시연에 사용할 검증된 Gateway ECR 이미지 digest')
         booleanParam(name: 'DEPLOY', defaultValue: false, description: 'main 빌드를 ECR에 올리고 시연 클러스터의 기존 Gateway를 갱신')
     }
     stages {
