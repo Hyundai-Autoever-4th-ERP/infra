@@ -3,7 +3,28 @@ set -eu
 base=https://3.35.239.80
 domain=${1#erp-}
 tmp=$(mktemp)
-trap 'rm -f "$tmp"' EXIT
+auth_header=$(mktemp)
+trap 'rm -f "$tmp" "$auth_header"' EXIT
+
+login() {
+    credentials=/opt/erp/smoke-headers/auth-login.json
+    if [ ! -s "$credentials" ]; then
+        echo "Auth login check requires $credentials" >&2
+        return 1
+    fi
+    code=$(curl -sS --max-time 10 -H 'Content-Type: application/json' \
+        --data-binary "@$credentials" -o "$tmp" -w '%{http_code}' "$base/api/auth/login") || return 1
+    [ "$code" = 200 ] || { echo "auth: login returned $code" >&2; return 1; }
+    python3 - "$tmp" "$credentials" > "$auth_header" <<'PYTHON' || return 1
+import json, sys
+with open(sys.argv[1]) as response, open(sys.argv[2]) as request:
+    body, expected = json.load(response), json.load(request)
+token = body.get("accessToken")
+if not isinstance(token, str) or not token.strip() or any(c.isspace() for c in token) or body.get("employeeNumber") != expected["employeeNumber"]:
+    sys.exit("Auth login response missing token or account mismatch")
+print("Authorization: Bearer " + token)
+PYTHON
+}
 
 check_domain() {
     name=$1
@@ -45,29 +66,19 @@ PY
         return 1
     fi
     if [ "$name" = auth ]; then
-        credentials=/opt/erp/smoke-headers/auth-login.json
-        if [ ! -s "$credentials" ]; then
-            echo "Auth login check requires $credentials" >&2
-            return 1
-        fi
-        code=$(curl -sS --max-time 10 -H 'Content-Type: application/json' \
-            --data-binary "@$credentials" -o "$tmp" -w '%{http_code}' "$base$route") || return 1
-        [ "$code" = 200 ] || { echo "auth: login returned $code" >&2; return 1; }
-        python3 - "$tmp" "$credentials" <<'PYTHON' || return 1
-import json, sys
-with open(sys.argv[1]) as response, open(sys.argv[2]) as request:
-    body, expected = json.load(response), json.load(request)
-token = body.get("accessToken")
-if not isinstance(token, str) or not token.strip() or body.get("employeeNumber") != expected["employeeNumber"]:
-    sys.exit("Auth login response missing token or account mismatch")
-PYTHON
+        login || return 1
         echo "auth: login returned 200 and issued an access token"
         return 0
     fi
     # Optional root-owned file containing a test account's Authorization header.
     header="/opt/erp/smoke-headers/$name"
     set --
-    if [ -f "$header" ]; then set -- --header "@$header"; fi
+    if [ -f "$header" ]; then
+        set -- --header "@$header"
+    elif [ "$name" = item ] || [ "$name" = notification ]; then
+        login || return 1
+        set -- --header "@$auth_header"
+    fi
     code=$(curl -sS --max-time 10 "$@" -o "$tmp" -w '%{http_code}' "$base$route?size=1") || return 1
     [ "$code" = 200 ] || { echo "$name: GET $route returned $code" >&2; return 1; }
     python3 - "$tmp" <<'PY' || return 1
