@@ -1,6 +1,11 @@
 server:
   port: 8080
 spring:
+  web:
+    resources:
+      cache:
+        cachecontrol:
+          no-cache: true
   application:
     name: api-gateway
   cloud:
