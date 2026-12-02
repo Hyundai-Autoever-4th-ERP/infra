@@ -58,46 +58,96 @@ pin_accepted() {
     fi
     docker tag "$accepted" "erp-rollback/$service:accepted"
 }
-if [ "$operation" = pending ]; then
-    test "$service" = api-gateway
-    if [ ! -s "$receipt" ]; then echo "No pending release"; exit 0; fi
-    read -r token candidate previous state < "$receipt"
-    if [ "$state" = verified ]; then echo "No pending release"; exit 0; fi
-    test "$(docker inspect -f '{{.Config.Image}}' "$old_id")" = "$candidate"
-    grep -Fxq "$image_key=$candidate" deployed.env
-    echo "PENDING ${candidate##*@} $token"
-    exit 0
-fi
-if [ "$operation" = rollback ] || [ "$operation" = verify ]; then
-    test "$service" = api-gateway && test "$release" != none || exit 2
-    test -s "$receipt" || { echo "No matching release"; exit 1; }
-    read -r last_release candidate previous state < "$receipt"
-    running=$(docker inspect -f '{{.Config.Image}}' "$old_id")
-    if [ "$release" != "$last_release" ] || [ "$image" != "$candidate" ] ||
-       [ "$running" != "$candidate" ] || ! grep -Fxq "$image_key=$candidate" deployed.env; then
-        echo "Release superseded; skipping rollback" >&2
-        exit 1
+# All state transitions run under .deploy.lock. Keep the token even after recovery.
+save_release() {
+    printf '%s %s %s %s %s\n' "$token" "$candidate" "$fallback" "$1" "$starting_id" > "$receipt.tmp"
+    mv "$receipt.tmp" "$receipt"
+    sync -f "$receipt"
+}
+load_release() {
+    read -r token candidate fallback state starting_id < "$receipt"
+    # Older pending receipts stored the preceding container, which could be unverified.
+    if [ -z "$starting_id" ] && [ "$state" = pending ]; then
+        fallback=$(accepted_ref)
     fi
-    if [ "$operation" = verify ]; then
-        pin_accepted "$candidate" "$previous"
-        printf '%s %s %s verified\n' "$release" "$candidate" "${previous:--}" > "$receipt.tmp"
-        mv "$receipt.tmp" "$receipt"
-        echo "Gateway verification recorded"
-        exit 0
+    starting_id=${starting_id:--}
+}
+accepted_ref() {
+    accepted_id=$(docker image ls --no-trunc -q "erp-rollback/$service:accepted")
+    if [ -z "$accepted_id" ]; then echo -; return; fi
+    # Resolve the accepted image ID to an immutable Compose reference.
+    digests=$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$accepted_id")
+    ref=$(printf '%s\n' "$digests" | awk -F@ -v repo="$DEV_ECR_REGISTRY/$service" '$1 == repo {print; exit}')
+    if [ -z "$ref" ]; then
+        ref="erp-rollback/$service:${accepted_id#sha256:}"
+        docker tag "$accepted_id" "$ref"
     fi
-    test "$state" != verified || { echo "Release already verified"; exit 1; }
-    test "$previous" != - && test -n "$previous" && test "$previous" != "$candidate" || { echo "No distinct previous image"; exit 1; }
-    observe before
-    trap 'observe after' EXIT
-    export "$image_key=$previous"
+    echo "$ref"
+}
+live_ref() {
+    cid=$(compose ps -q "$compose_service")
+    if [ -n "$cid" ]; then docker inspect -f '{{.Config.Image}}' "$cid"; else echo -; fi
+}
+restore_gateway() {
+    save_release restoring
+    test "$fallback" != - || { echo "No verified fallback; operator recovery required" >&2; return 1; }
+    export "$image_key=$fallback"
     compose up -d --no-deps "$compose_service"
-    record_image "$previous"
-    rm -f "$receipt"
-    healthy && /opt/erp/check-dev-api.sh api-gateway || { echo "Restored image failed verification"; exit 1; }
-    echo "Restored $previous from $candidate"
+    test "$(live_ref)" = "$fallback"
+    record_image "$fallback"
+    healthy && ./check-dev-api.sh api-gateway || { echo "Recovery verification pending" >&2; return 1; }
+    save_release restored
+    echo "Verified restored Gateway: $fallback"
+}
+gateway_checks() { healthy && ./check-dev-api.sh api-gateway; }
+
+if [ "$operation" != deploy ]; then
+    test "$service" = api-gateway
+    if [ ! -s "$receipt" ]; then
+        test "$operation" = pending || exit 1
+        echo "No pending release"; exit 0
+    fi
+    load_release
+    if [ "$operation" = pending ]; then
+        case "$state" in
+            verified|restored) echo "No pending release"; exit 0 ;;
+            applying|pending|restoring) ;;
+            *) echo "Unknown Gateway state: $state" >&2; exit 1 ;;
+        esac
+        running=$(live_ref)
+        if [ "$state" = restoring ] || [ "$running" != "$candidate" ]; then
+            # Only reconcile a container belonging to this transition, or a missing one.
+            case "$running" in
+                -|"$candidate"|"$fallback"|"$starting_id") ;;
+                *) echo "Unexpected live image; preserving recovery record" >&2; exit 1 ;;
+            esac
+            restore_gateway
+            echo "No pending release"; exit 0
+        fi
+        if ! gateway_checks; then
+            restore_gateway
+            echo "Candidate failed checks and was restored" >&2; exit 1
+        fi
+        record_image "$candidate"
+        save_release pending
+        echo "PENDING ${candidate##*@} $token"; exit 0
+    fi
+    test "$release" = "$token" && test "$image" = "$candidate" &&
+        test "$state" = pending && test "$(live_ref)" = "$candidate" &&
+        grep -Fxq "$image_key=$candidate" deployed.env || { echo "Release no longer pending or live" >&2; exit 1; }
+    case "$operation" in
+        verify)
+            pin_accepted "$candidate" "$fallback"
+            save_release verified
+            echo "Gateway verification recorded" ;;
+        rollback)
+            observe before
+            trap 'observe after' EXIT
+            restore_gateway ;;
+        *) exit 2 ;;
+    esac
     exit 0
 fi
-test "$operation" = deploy
 export DOCKER_CONFIG
 DOCKER_CONFIG=$(mktemp -d)
 trap 'rm -rf "$DOCKER_CONFIG"; observe after' EXIT
@@ -106,6 +156,30 @@ aws ecr get-login-password --region "${AWS_REGION:?}" > "$DOCKER_CONFIG/password
 docker login --username AWS --password-stdin "$DEV_ECR_REGISTRY" < "$DOCKER_CONFIG/password"
 rm "$DOCKER_CONFIG/password"
 docker pull --quiet "$image"
+if [ "$service" = api-gateway ]; then
+    if [ -s "$receipt" ]; then
+        load_release
+        case "$state" in
+            applying) echo "Recheck interrupted Gateway release first" >&2; exit 1 ;;
+            restoring) test "$fallback" = - || { echo "Recheck interrupted Gateway recovery first" >&2; exit 1; } ;;
+            verified|restored|pending) ;;
+            *) echo "Unknown Gateway state: $state" >&2; exit 1 ;;
+        esac
+    fi
+    token=$release
+    if [ "$token" = none ]; then token=$(tr -d '-' < /proc/sys/kernel/random/uuid); fi
+    candidate=$image
+    fallback=$(accepted_ref)
+    starting_id=$(live_ref)
+    save_release applying
+    if compose up -d --no-deps "$compose_service" && test "$(live_ref)" = "$candidate" && gateway_checks; then
+        record_image "$candidate"
+        save_release pending
+        exit 0
+    fi
+    restore_gateway
+    exit 1
+fi
 old_image=''
 if [ -n "$old_id" ]; then
     old_id_image=$(docker inspect -f '{{.Image}}' "$old_id")
@@ -119,15 +193,9 @@ if [ -n "$old_id" ]; then
         docker tag "$old_id_image" "$old_image"
     fi
 fi
-if [ "$service" = api-gateway ]; then rm -f "$receipt"; fi
 if compose up -d --no-deps "$compose_service" && healthy && /opt/erp/check-dev-api.sh "$service"; then
     record_image "$image"
-    if [ "$service" = api-gateway ] && [ "$release" != none ]; then
-        printf '%s %s %s pending\n' "$release" "$image" "${old_image:--}" > "$receipt.tmp"
-        mv "$receipt.tmp" "$receipt"
-    else
-        pin_accepted "$image" "$old_image"
-    fi
+    pin_accepted "$image" "$old_image"
     exit 0
 fi
 if [ -n "$old_image" ]; then

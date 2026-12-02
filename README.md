@@ -28,7 +28,7 @@ flowchart LR
 
 Jenkins의 `erp-dev-release`에서 서비스와 전체 커밋 SHA를 선택한다. 도메인은 `develop`에 머지된 커밋, Gateway는 `infra`의 `main` 또는 `develop`에 포함된 커밋을 사용한다. 실패한 빌드에서는 배포를 중단한다. 배포 이력에는 서비스, 커밋, ECR digest가 남는다. [Jenkinsfile.dev](Jenkinsfile.dev)
 
-Swagger 검사 중 Jenkins가 꺼지면 `erp-dev-release`에서 `api-gateway`와 `RECHECK_GATEWAY`를 선택한다. 커밋 입력 없이 현재 검증 대기 중인 배포만 확인한다.
+Swagger 검사 중 Jenkins가 꺼지면 `erp-dev-release`에서 `api-gateway`와 `RECHECK_GATEWAY`를 선택한다. 커밋 입력 없이 중단된 작업을 이어간다. 새 컨테이너가 실행 중이면 API와 Swagger 검사를 이어가고, 교체 전에 멈췄거나 복구 중이면 배포 시작 시 기록한 마지막 정상 이미지를 복원한다. 복구 기록은 헬스체크와 공급사 조회가 모두 성공해야 완료된다.
 
 `erp-sql-restart`는 Jenkins 기동 중 10분마다 여섯 도메인의 팀 브랜치 PR을 조회한다. 앱 리소스의 SQL이 변경된 PR은 임시 PostgreSQL에서 앱을 두 번 기동하고 업무 데이터와 시드 행이 유지되는지 검사한다. 결과는 이 잡의 콘솔에서 확인한다.
 
