@@ -17,10 +17,19 @@ SwaggerUIBundle({
       const domain = domains.find(entry => entry.url === new URL(response.url, window.location.href).pathname);
       if (domain && spec.info) {
         if (spec.info.title === 'OpenAPI definition') {
-          spec.info.title = domain.name.split(' · ')[0] + ' API';
+          spec.info.title = domain.name.split(' (')[0] + ' API';
         }
         if (!spec.info.description && Object.keys(spec.paths || {}).length === 0) {
           spec.info.description = '현재 배포된 버전에 등록된 API가 없습니다.';
+        }
+      }
+      if (domain?.url === '/docs/procurement') {
+        for (const [path, summary] of Object.entries({
+          '/api/v1/vendors': '공급사 목록',
+          '/api/v1/vendors/{code}': '공급사 상세'
+        })) {
+          const operation = spec.paths?.[path]?.get;
+          if (operation) operation.summary ||= summary;
         }
       }
       spec.servers = [{ url: window.location.origin }];
@@ -35,6 +44,7 @@ SwaggerUIBundle({
     const label = document.querySelector('.select-label > span');
     if (label) label.textContent = '서비스';
   },
+  defaultModelsExpandDepth: 0,
   deepLinking: true,
   layout: 'StandaloneLayout',
   validatorUrl: null
