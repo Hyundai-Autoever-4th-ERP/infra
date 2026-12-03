@@ -81,12 +81,16 @@ PY
     fi
     code=$(curl -sS --max-time 10 "$@" -o "$tmp" -w '%{http_code}' "$base$route?size=1") || return 1
     [ "$code" = 200 ] || { echo "$name: GET $route returned $code" >&2; return 1; }
-    python3 - "$tmp" <<'PY' || return 1
+    python3 - "$tmp" "$name" <<'PY' || return 1
 import json
 import sys
 with open(sys.argv[1]) as source:
     body = json.load(source)
-if not isinstance(body, dict) or not isinstance(body.get("content"), list):
+if sys.argv[2] in ("item", "notification"):
+    data = body.get("data") if isinstance(body, dict) else None
+    if not isinstance(data, dict) or not isinstance(data.get("content"), list):
+        sys.exit(f"{sys.argv[2]}: expected a list at data.content")
+elif not isinstance(body, dict) or not isinstance(body.get("content"), list):
     sys.exit("Expected a paginated response with a content list")
 PY
     echo "$name: GET $route 200, content list verified"
