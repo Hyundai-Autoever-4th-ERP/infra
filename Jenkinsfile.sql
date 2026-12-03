@@ -8,7 +8,7 @@ def reportStatus(String state, String buildLink) {
 
 pipeline {
     agent { label 'erp-ci-db' }
-    options { disableConcurrentBuilds(); timeout(time: 60, unit: 'MINUTES'); skipDefaultCheckout(true) }
+    options { disableConcurrentBuilds(); disableResume(); timeout(time: 60, unit: 'MINUTES'); skipDefaultCheckout(true) }
     parameters { booleanParam(name: 'CHECK_BASELINE', defaultValue: false, description: '구매 develop으로 DB 재기동 검사 자체를 검증') }
     triggers { cron('H/10 * * * *') }
     stages {
@@ -56,6 +56,7 @@ pipeline {
                                     }
                                     writeFile file: stamp, text: env.BUILD_URL
                                 } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException interrupted) {
+                                    reportStatus('error', env.BUILD_URL)
                                     throw interrupted
                                 } catch (Exception failure) {
                                     reportStatus('failure', env.BUILD_URL)

@@ -30,7 +30,7 @@ Jenkins의 `erp-dev-release`에서 서비스와 전체 커밋 SHA를 선택한�
 
 Swagger 검사 중 Jenkins가 꺼지면 `erp-dev-release`에서 `api-gateway`와 `RECHECK_GATEWAY`를 선택한다. 커밋 입력 없이 중단된 작업을 이어간다. 새 컨테이너가 실행 중이면 API와 Swagger 검사를 이어가고, 교체 전에 멈췄거나 복구 중이면 배포 시작 시 기록한 마지막 정상 이미지를 복원한다. 복구 기록은 헬스체크와 공급사 조회가 모두 성공해야 완료된다.
 
-`erp-sql-restart`는 Jenkins 기동 중 10분마다 여섯 도메인의 팀 브랜치 PR을 조회한다. 앱 리소스의 SQL이 변경된 PR은 임시 PostgreSQL에서 앱을 두 번 기동하고 업무 데이터와 시드 행이 유지되는지 검사한다. 결과는 이 잡의 콘솔에서 확인한다.
+`erp-sql-restart`는 Jenkins 기동 중 10분마다 여섯 도메인의 팀 브랜치 PR을 조회한다. 앱 리소스의 SQL이 변경된 PR은 임시 PostgreSQL에서 앱을 두 번 기동하고 업무 데이터와 시드 행이 유지되는지 검사한다. PR의 SQL 재기동 검사에서 Details를 열면 해당 빌드 로그를 볼 수 있다. Jenkins EC2가 중지되면 새 검사는 시작되지 않고 GitHub에는 마지막 보고가 남는다. 기동 후 다음 스캔에서 중단된 검사를 처음부터 실행한다.
 
 도메인 `main`의 기본 배포 대상은 개발 EC2다. EKS 시연은 `DEPLOY`를 선택한다. 개발 EC2 단계를 건너뛰며, `EKS_DIGEST`에 검증한 이미지 digest를 입력하면 해당 서비스의 ECR에서 확인한 뒤 그 이미지로 배포한다.
 
