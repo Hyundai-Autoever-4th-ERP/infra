@@ -15,7 +15,7 @@ services:
       PROCUREMENT_SERVICE_URL: http://erp-procurement:8084
       SALES_SERVICE_URL: http://erp-sales:8085
       NOTIFICATION_SERVICE_URL: http://erp-notification:8086
-      ERP_FRONTEND_ORIGINS: ${ERP_FRONTEND_ORIGINS:-http://localhost:5173,http://localhost:3000}
+      ERP_FRONTEND_ORIGINS: ${ERP_FRONTEND_ORIGINS:-http://localhost:5173,http://localhost:3000},https://3.35.239.80
     ports:
       - "${GATEWAY_BIND:-127.0.0.1}:8080:8080"
     logging: *dev-logging
