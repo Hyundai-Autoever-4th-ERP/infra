@@ -19,9 +19,19 @@ login() {
 import json, sys
 with open(sys.argv[1]) as response, open(sys.argv[2]) as request:
     body, expected = json.load(response), json.load(request)
+if not isinstance(body, dict):
+    sys.exit("Auth login response must be a JSON object")
+if "success" in body or "data" in body or "error" in body:
+    if body.get("success") is not True or body.get("error") is not None:
+        sys.exit("Auth login response did not report success")
+    body = body.get("data")
+    if not isinstance(body, dict):
+        sys.exit("Auth login response missing data object")
 token = body.get("accessToken")
-if not isinstance(token, str) or not token.strip() or any(c.isspace() for c in token) or body.get("employeeNumber") != expected["employeeNumber"]:
-    sys.exit("Auth login response missing token or account mismatch")
+if not isinstance(token, str) or not token or any(c.isspace() for c in token):
+    sys.exit("Auth login response missing or invalid access token")
+if body.get("employeeNumber") != expected["employeeNumber"]:
+    sys.exit("Auth login response account mismatch")
 print("Authorization: Bearer " + token)
 PYTHON
 }
