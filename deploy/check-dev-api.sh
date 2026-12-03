@@ -96,7 +96,13 @@ import json
 import sys
 with open(sys.argv[1]) as source:
     body = json.load(source)
-if sys.argv[2] in ("item", "notification"):
+domain = sys.argv[2]
+wrapped_vendor = domain == "procurement" and isinstance(body, dict) and any(
+    key in body for key in ("success", "data", "error")
+)
+if wrapped_vendor and (body.get("success") is not True or "error" not in body or body["error"] is not None):
+    sys.exit("procurement: expected a successful vendor response")
+if domain in ("item", "notification") or wrapped_vendor:
     data = body.get("data") if isinstance(body, dict) else None
     if not isinstance(data, dict) or not isinstance(data.get("content"), list):
         sys.exit(f"{sys.argv[2]}: expected a list at data.content")
