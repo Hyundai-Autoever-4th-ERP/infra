@@ -5,6 +5,7 @@ services:
       context: .
       dockerfile: api-gateway/Dockerfile
     environment:
+      JWT_SECRET: ${JWT_SECRET:-}
       AUTH_SERVICE_URL: ${AUTH_SERVICE_URL:-http://host.docker.internal:8081}
       ITEM_SERVICE_URL: ${ITEM_SERVICE_URL:-http://host.docker.internal:8082}
       INVENTORY_SERVICE_URL: ${INVENTORY_SERVICE_URL:-http://host.docker.internal:8083}

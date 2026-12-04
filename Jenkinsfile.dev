@@ -56,24 +56,31 @@ pipeline {
             }
         }
         stage('Swagger Execute') {
-            when { expression { params.SERVICE == 'api-gateway' } }
+            when {
+                expression {
+                    params.SERVICE == 'api-gateway' && (!params.RECHECK_GATEWAY ||
+                        sh(script: 'test -s .gateway-receipt', returnStatus: true) == 0)
+                }
+            }
             steps {
-                sh '''
-                    if [ "$RECHECK_GATEWAY" = true ] && [ ! -s .gateway-receipt ]; then exit 0; fi
-                    check_browser() {
-                        docker run --rm -i --init --shm-size=256m mcr.microsoft.com/playwright:v1.56.1-noble \
-                            sh -ec 'cd /tmp && npm install --ignore-scripts --no-audit --no-fund playwright@1.56.1 >/dev/null && node -' < ci/check-swagger.cjs
-                    }
-                    if check_browser; then
-                        (cd source && ERP_SERVICE=api-gateway sh ../resources/erp/deploy-dev.sh verify)
-                        exit 0
-                    else status=$?; fi
-                    if [ "$status" -eq 42 ]; then
-                        (cd source && ERP_SERVICE=api-gateway sh ../resources/erp/deploy-dev.sh rollback)
-                        check_browser
-                    fi
-                    exit "$status"
-                '''
+                withCredentials([usernamePassword(credentialsId: 'erp-swagger-hq-staff',
+                    usernameVariable: 'HQ_STAFF_EMPLOYEE_NUMBER', passwordVariable: 'HQ_STAFF_PASSWORD')]) {
+                    sh '''
+                        check_browser() {
+                            docker run --rm -i --init --shm-size=256m -e HQ_STAFF_EMPLOYEE_NUMBER -e HQ_STAFF_PASSWORD mcr.microsoft.com/playwright:v1.56.1-noble \
+                                sh -ec 'cd /tmp && npm install --ignore-scripts --no-audit --no-fund playwright@1.56.1 >/dev/null && node -' < ci/check-swagger.cjs
+                        }
+                        if check_browser; then
+                            (cd source && ERP_SERVICE=api-gateway sh ../resources/erp/deploy-dev.sh verify)
+                            exit 0
+                        else status=$?; fi
+                        if [ "$status" -eq 42 ]; then
+                            (cd source && ERP_SERVICE=api-gateway sh ../resources/erp/deploy-dev.sh rollback)
+                            check_browser
+                        fi
+                        exit "$status"
+                    '''
+                }
             }
         }
     }

@@ -7,7 +7,7 @@ auth_header=$(mktemp)
 trap 'rm -f "$tmp" "$auth_header"' EXIT
 
 login() {
-    credentials=/opt/erp/smoke-headers/auth-login.json
+    credentials=${1:-/opt/erp/smoke-headers/auth-login.json}
     if [ ! -s "$credentials" ]; then
         echo "Auth login check requires $credentials" >&2
         return 1
@@ -15,7 +15,7 @@ login() {
     code=$(curl -sS --max-time 10 -H 'Content-Type: application/json' \
         --data-binary "@$credentials" -o "$tmp" -w '%{http_code}' "$base/api/auth/login") || return 1
     [ "$code" = 200 ] || { echo "auth: login returned $code" >&2; return 1; }
-    python3 - "$tmp" "$credentials" > "$auth_header" <<'PYTHON' || return 1
+    python3 - "$tmp" "$credentials" "${2:-}" > "$auth_header" <<'PYTHON' || return 1
 import json, sys
 with open(sys.argv[1]) as response, open(sys.argv[2]) as request:
     body, expected = json.load(response), json.load(request)
@@ -32,6 +32,8 @@ if not isinstance(token, str) or not token or any(c.isspace() for c in token):
     sys.exit("Auth login response missing or invalid access token")
 if body.get("employeeNumber") != expected["employeeNumber"]:
     sys.exit("Auth login response account mismatch")
+if sys.argv[3] and body.get("role") != sys.argv[3]:
+    sys.exit("Auth login returned the wrong role for the procurement check")
 print("Authorization: Bearer " + token)
 PYTHON
 }
@@ -83,7 +85,10 @@ PY
     # Optional root-owned file containing a test account's Authorization header.
     header="/opt/erp/smoke-headers/$name"
     set --
-    if [ -f "$header" ]; then
+    if [ "$name" = procurement ]; then
+        login /opt/erp/smoke-headers/procurement-login.json HQ_STAFF || return 1
+        set -- --header "@$auth_header"
+    elif [ -f "$header" ]; then
         set -- --header "@$header"
     elif [ "$name" = item ] || [ "$name" = notification ]; then
         login || return 1

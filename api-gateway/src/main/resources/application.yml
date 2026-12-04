@@ -85,6 +85,8 @@ spring:
               uri: ${PROCUREMENT_SERVICE_URL:http://localhost:8084}
               predicates:
                 - Path=/api/v1/vendors/**,/api/v1/purchase-orders/**
+              filters:
+                - ProcurementAccessToken
             - id: procurement-health
               uri: ${PROCUREMENT_SERVICE_URL:http://localhost:8084}
               predicates:
