@@ -67,6 +67,8 @@ spring:
               uri: ${INVENTORY_SERVICE_URL:http://localhost:8083}
               predicates:
                 - Path=/api/inventory/**
+              filters:
+                - AccessToken
             - id: inventory-health
               uri: ${INVENTORY_SERVICE_URL:http://localhost:8083}
               predicates:
@@ -86,7 +88,7 @@ spring:
               predicates:
                 - Path=/api/v1/vendors/**,/api/v1/purchase-orders/**
               filters:
-                - ProcurementAccessToken
+                - AccessToken
             - id: procurement-health
               uri: ${PROCUREMENT_SERVICE_URL:http://localhost:8084}
               predicates:
