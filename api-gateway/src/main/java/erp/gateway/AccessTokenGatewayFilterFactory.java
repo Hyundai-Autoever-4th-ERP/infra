@@ -15,7 +15,7 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 @Component
-public class ProcurementAccessTokenGatewayFilterFactory extends AbstractGatewayFilterFactory<Object> {
+public class AccessTokenGatewayFilterFactory extends AbstractGatewayFilterFactory<Object> {
     private static final String PREFIX = "Bearer ";
     private static final byte[] UNAUTHORIZED = """
             {"success":false,"data":null,"error":{"code":"UNAUTHORIZED","message":"유효한 액세스 토큰이 필요합니다."}}
@@ -24,7 +24,7 @@ public class ProcurementAccessTokenGatewayFilterFactory extends AbstractGatewayF
     private final JwtParser parser;
     private final String algorithm;
 
-    public ProcurementAccessTokenGatewayFilterFactory(@Value("${JWT_SECRET}") String secret) {
+    public AccessTokenGatewayFilterFactory(@Value("${JWT_SECRET}") String secret) {
         super(Object.class);
         var key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
         algorithm = key.getAlgorithm().replace("HmacSHA", "HS");
