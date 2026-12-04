@@ -4,6 +4,11 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import io.jsonwebtoken.Jwts;
+import javax.crypto.SecretKey;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.Date;
 import java.util.ArrayList;
 import java.util.List;
 import java.net.http.HttpClient;
@@ -23,10 +28,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class DomainRouteTest {
+    private static final String TEST_SECRET = Base64.getEncoder().encodeToString(Jwts.SIG.HS256.key().build().getEncoded());
+    private static final SecretKey SIGNING_KEY = io.jsonwebtoken.security.Keys.hmacShaKeyFor(TEST_SECRET.getBytes(StandardCharsets.UTF_8));
     private static final List<HttpServer> upstreams = new ArrayList<>();
 
     @DynamicPropertySource
     static void configureServices(DynamicPropertyRegistry properties) throws IOException {
+        properties.add("JWT_SECRET", () -> TEST_SECRET);
         for (String domain : List.of("auth", "item", "inventory", "procurement", "sales", "notification")) {
             HttpServer upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             upstream.createContext("/", exchange -> {
@@ -52,6 +60,27 @@ class DomainRouteTest {
         assertEquals(domain + " /v3/api-docs", response.body());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/v1/vendors", "/api/v1/purchase-orders"})
+    void requiresLoginForProcurement(String path, @LocalServerPort int port) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).GET().build();
+        var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(401, response.statusCode());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"ACCESS,true,60,200", "ACCESS,false,60,401", "ACCESS,true,-60,401", "REFRESH,true,60,401"})
+    void checksProcurementToken(String type, boolean trustedIssuer, int lifetime, int expectedStatus,
+                                @LocalServerPort int port) throws Exception {
+        SecretKey key = trustedIssuer ? SIGNING_KEY : Jwts.SIG.HS256.key().build();
+        String token = Jwts.builder().subject("test-user").claim("tokenType", type)
+                .expiration(Date.from(Instant.now().plusSeconds(lifetime))).signWith(key).compact();
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/vendors"))
+                .header("Authorization", "Bearer " + token).GET().build();
+        var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(expectedStatus, response.statusCode());
+    }
+
     @AfterAll
     static void stopServices() {
         upstreams.forEach(upstream -> upstream.stop(0));
@@ -62,7 +91,6 @@ class DomainRouteTest {
         "auth,/api/auth/login", "auth,/api/users/me/password",
         "item,/api/v1/items/42", "item,/api/v1/locations/1",
         "inventory,/api/inventory/stocks?page=1",
-        "procurement,/api/v1/vendors", "procurement,/api/v1/purchase-orders",
         "sales,/api/v1/sales-orders", "notification,/api/v1/notifications",
         "auth,/health/auth", "item,/health/item", "inventory,/health/inventory",
         "procurement,/health/procurement", "sales,/health/sales", "notification,/health/notification"
