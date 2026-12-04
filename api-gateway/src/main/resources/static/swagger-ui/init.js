@@ -32,6 +32,26 @@ SwaggerUIBundle({
           if (operation) operation.summary ||= summary;
         }
       }
+      const protectedPath = {
+        '/docs/procurement': /^\/api\/v1\/(vendors|purchase-orders)(\/|$)/,
+        '/docs/inventory': /^\/api\/inventory(\/|$)/
+      }[domain?.url];
+      if (protectedPath) {
+        for (const [path, operations] of Object.entries(spec.paths || {})) {
+          if (!protectedPath.test(path)) continue;
+          for (const method of ['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace']) {
+            const operation = operations[method];
+            if (!operation) continue;
+            spec.components ||= {};
+            spec.components.securitySchemes ||= {};
+            spec.components.securitySchemes.bearerAuth ||= { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' };
+            const requirements = operation.security ?? spec.security ?? [];
+            operation.security = requirements.length
+              ? requirements.map(requirement => ({ ...requirement, bearerAuth: [] }))
+              : [{ bearerAuth: [] }];
+          }
+        }
+      }
       spec.servers = [{ url: window.location.origin }];
       response.text = JSON.stringify(spec);
       response.data = response.text;
