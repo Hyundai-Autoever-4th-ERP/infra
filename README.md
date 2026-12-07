@@ -184,3 +184,12 @@ jenkins/init.groovy.d/erp-failure-summary.groovy
 ```
 
 infra 빌드에서는 Gateway 이미지를 생성하기 전에 공통 파이프라인, 개발 배포, SQL 재기동 파이프라인을 현재 Jenkins의 Declarative 검사기로 확인합니다.
+
+### 개발 서버 재배포
+
+백엔드 `main` Job은 개발 서버와 서비스별로 커밋 SHA, 빌드 번호, 배포 결과를
+Jenkins 빌드 에이전트의 영속 볼륨 `/home/jenkins/agent/dev-deploy-history/<개발 인스턴스 ID>/<서비스>/`에 기록한다.
+같은 커밋은 테스트 후 이미지 빌드와 서버 교체를 건너뛴다. 직전 시도가 실패했거나
+중단됐으면 빌드도 실패로 표시한다. 원인을 해결한 뒤 같은 커밋을 다시 배포하려면
+해당 서비스의 main Job에서 `REDEPLOY_DEV`를 선택한다.
+에이전트를 교체할 때는 이 기록도 복원한다. 같은 환경을 배포하는 에이전트는 같은 기록을 사용해야 한다.
