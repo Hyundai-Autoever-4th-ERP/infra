@@ -107,6 +107,8 @@ spring:
               uri: ${SALES_SERVICE_URL:http://localhost:8085}
               predicates:
                 - Path=/api/v1/sales-orders/**
+              filters:
+                - AccessToken
             - id: sales-health
               uri: ${SALES_SERVICE_URL:http://localhost:8085}
               predicates:

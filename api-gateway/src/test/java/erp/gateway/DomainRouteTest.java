@@ -61,7 +61,7 @@ class DomainRouteTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/api/v1/vendors", "/api/v1/purchase-orders", "/api/inventory/stocks"})
+    @ValueSource(strings = {"/api/v1/vendors", "/api/v1/purchase-orders", "/api/inventory/stocks", "/api/v1/sales-orders"})
     void requiresLoginForProtectedRoutes(String path, @LocalServerPort int port) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).GET().build();
         var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
@@ -82,19 +82,21 @@ class DomainRouteTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"60,200", "-60,401"})
-    void checksInventoryAccessTokenExpiry(int lifetime, int expectedStatus,
+    @CsvSource({
+        "inventory,/api/inventory/stocks?page=1,60,200", "inventory,/api/inventory/stocks?page=1,-60,401",
+        "sales,/api/v1/sales-orders,60,200", "sales,/api/v1/sales-orders/1,-60,401"
+    })
+    void checksAccessTokenExpiry(String domain, String path, int lifetime, int expectedStatus,
                                           @LocalServerPort int port) throws Exception {
         String token = Jwts.builder().subject("test-user").claim("tokenType", "ACCESS")
                 .expiration(Date.from(Instant.now().plusSeconds(lifetime))).signWith(SIGNING_KEY).compact();
-        String path = "/api/inventory/stocks?page=1";
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
                 .header("Authorization", "Bearer " + token).GET().build();
         var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
 
         assertEquals(expectedStatus, response.statusCode());
         if (expectedStatus == 200) {
-            assertEquals("inventory " + path, response.body());
+            assertEquals(domain + " " + path, response.body());
         } else {
             assertEquals("Bearer", response.headers().firstValue("WWW-Authenticate").orElseThrow());
         }
@@ -109,7 +111,7 @@ class DomainRouteTest {
     @CsvSource({
         "auth,/api/auth/login", "auth,/api/users/me/password",
         "item,/api/v1/items/42", "item,/api/v1/locations/1",
-        "sales,/api/v1/sales-orders", "notification,/api/v1/notifications",
+        "notification,/api/v1/notifications",
         "auth,/health/auth", "item,/health/item", "inventory,/health/inventory",
         "procurement,/health/procurement", "sales,/health/sales", "notification,/health/notification"
     })

@@ -34,6 +34,7 @@ SwaggerUIBundle({
       }
       const protectedPath = {
         '/docs/procurement': /^\/api\/v1\/(vendors|purchase-orders)(\/|$)/,
+        '/docs/sales': /^\/api\/v1\/sales-orders(\/|$)/,
         '/docs/inventory': /^\/api\/inventory(\/|$)/
       }[domain?.url];
       if (protectedPath) {
