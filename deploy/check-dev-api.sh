@@ -42,12 +42,14 @@ check_domain() {
     name=$1
     method=get
     route=
+    query='?size=1'
     case "$name" in
         procurement) route=/api/v1/vendors ;;
         item) route=/api/v1/items ;;
         notification) route=/api/v1/notifications ;;
         auth) route=/api/auth/login; method=post ;;
-        inventory|sales) ;;
+        inventory) route=/api/inventory/warehouses; query= ;;
+        sales) ;;
         *) echo "Unknown domain: $name" >&2; return 1 ;;
     esac
     curl -fsS --max-time 10 "$base/docs/$name" > "$tmp" || return 1
@@ -88,13 +90,16 @@ PY
     if [ "$name" = procurement ]; then
         login /opt/erp/smoke-headers/procurement-login.json HQ_STAFF || return 1
         set -- --header "@$auth_header"
+    elif [ "$name" = inventory ]; then
+        login || return 1
+        set -- --header "@$auth_header"
     elif [ -f "$header" ]; then
         set -- --header "@$header"
     elif [ "$name" = item ] || [ "$name" = notification ]; then
         login || return 1
         set -- --header "@$auth_header"
     fi
-    code=$(curl -sS --max-time 10 "$@" -o "$tmp" -w '%{http_code}' "$base$route?size=1") || return 1
+    code=$(curl -sS --max-time 10 "$@" -o "$tmp" -w '%{http_code}' "$base$route$query") || return 1
     [ "$code" = 200 ] || { echo "$name: GET $route returned $code" >&2; return 1; }
     python3 - "$tmp" "$name" <<'PY' || return 1
 import json
@@ -107,14 +112,18 @@ wrapped_vendor = domain == "procurement" and isinstance(body, dict) and any(
 )
 if wrapped_vendor and (body.get("success") is not True or "error" not in body or body["error"] is not None):
     sys.exit("procurement: expected a successful vendor response")
-if domain in ("item", "notification") or wrapped_vendor:
+if domain == "inventory":
+    if not (isinstance(body, dict) and body.get("success") is True
+            and isinstance(body.get("data"), list) and "error" in body and body["error"] is None):
+        sys.exit("inventory: expected success=true, an array at data and error=null")
+elif domain in ("item", "notification") or wrapped_vendor:
     data = body.get("data") if isinstance(body, dict) else None
     if not isinstance(data, dict) or not isinstance(data.get("content"), list):
         sys.exit(f"{sys.argv[2]}: expected a list at data.content")
 elif not isinstance(body, dict) or not isinstance(body.get("content"), list):
     sys.exit("Expected a paginated response with a content list")
 PY
-    echo "$name: GET $route 200, content list verified"
+    echo "$name: GET $route 200, list response verified"
 }
 
 if [ "$domain" = api-gateway ]; then
