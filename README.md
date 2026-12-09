@@ -202,6 +202,11 @@ Jenkins 빌드 에이전트의 영속 볼륨 `/home/jenkins/agent/dev-deploy-his
 
 ### 부품·알림 인증과 권한
 
-Gateway는 공개 업무 경로 및 내부 `POST /internal/notifications/events`의 ACCESS JWT 서명과 만료를 확인한 후 원본 Bearer 토큰을 전달한다. 각 서비스가 역할과 리소스별 업무 권한을 결정한다. 내부 발신 주소는 Compose 네트워크의 `http://gateway:8080/internal/notifications/events`이며 개발 HTTPS 프록시는 이 경로를 공개하지 않는다. 발신자는 알림 서비스의 역할·허용 목록 검사도 통과해야 한다.
+외부 클라이언트는 Gateway로 접속한다. Gateway는 ACCESS 토큰의 서명과 만료를 확인하고 업무 권한은 각 서비스가 검사한다. 개발 서버의 도메인 포트는 호스트 루프백에만 게시한다.
 
-Item #22와 Notification #16부터 각 서비스는 TCP 연결 상대가 내부 Gateway인지 확인한 후 클레임을 읽는다. 서비스 간 호출도 Gateway를 사용한다. 기존 JWT 검증 이미지를 롤백으로 사용하는 동안에는 해당 서비스에 기존 환경 설정을 유지한다.
+Item #22·Notification #16 적용 후 내부 백엔드는 원본 Bearer 토큰으로 Compose 서비스 주소를 직접 호출할 수 있다. Item의 기본 허용 호출자는 판매·구매·재고, Notification은 구매·재고다. 각 서비스에서 `TRUSTED_SERVICE_PEERS`로 신뢰하는 호출자를 지정한다. 이 목록에 넣은 서비스는 외부에서 받은 미검증 토큰을 그대로 전달하지 않아야 한다.
+
+- 부품 조회 예시: `GET http://erp-item:8082/api/v1/items?skus=A,B`
+- 내부 알림 발신: `POST http://erp-notification:8086/internal/notifications/events`. 직접 발신 시 서비스 토큰의 사번(sub)은 호출 서비스의 등록 이름과 일치해야 하고, 발신 역할과 허용 목록도 확인한다. 내부 Gateway 경로도 지원하며 개발 HTTPS 프록시는 이벤트 경로를 공개하지 않는다.
+
+구버전 JWT 검증 이미지를 롤백으로 사용하는 동안에는 해당 서비스의 기존 환경 설정을 유지한다.
