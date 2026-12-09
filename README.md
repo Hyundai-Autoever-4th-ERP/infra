@@ -169,6 +169,12 @@ Swagger 검증 중 Jenkins가 중지되면 `erp-dev-release`에서 다음 옵션
 
 복구는 헬스체크와 공급사 목록 조회가 모두 성공해야 완료됩니다.
 
+### GitHub 브랜치별 Jenkins 결과
+
+백엔드 6개 저장소의 GitHub 커밋 검사에서 `jenkins/develop`은 develop 빌드, `jenkins/main`은 main 빌드 결과를 표시합니다. 두 브랜치가 같은 커밋을 가리키면 GitHub는 두 결과를 함께 표시합니다. 각 검사의 Details에서 해당 브랜치의 Jenkins 빌드를 열 수 있습니다.
+
+컨트롤러에 백엔드 멀티브랜치 Job을 새로 만들면 `github-scm-trait-notification-context` 플러그인을 설치하고 [브랜치 상태 설정 스크립트](jenkins/admin/configure-branch-status.groovy)를 Script Console에서 실행합니다. 설정은 각 Job에 저장됩니다.
+
 ### Jenkins 빌드 실패
 
 도메인 및 infra의 `main`, `develop` 빌드와 개발 배포, SQL 재기동 검사에서 오류가 발생하면 빌드 설명에 실패 원인을 표시합니다.
