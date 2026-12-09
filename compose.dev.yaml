@@ -37,6 +37,7 @@ services:
     ports:
       - "127.0.0.1:8082:8082"
     environment:
+      GATEWAY_IDENTITY_URL: http://gateway:8080/internal/access-identity
       SPRING_DATASOURCE_URL: ${ITEM_DB_URL:?Set ITEM_DB_URL}
       JWT_SECRET: ${JWT_SECRET:?Set development JWT_SECRET}
       SPRING_DATASOURCE_USERNAME: item_app
@@ -79,6 +80,7 @@ services:
     ports:
       - "127.0.0.1:8086:8086"
     environment:
+      GATEWAY_IDENTITY_URL: http://gateway:8080/internal/access-identity
       SPRING_DATASOURCE_URL: ${NOTIFICATION_DB_URL:?Set NOTIFICATION_DB_URL}
       JWT_SECRET: ${JWT_SECRET:?Set development JWT_SECRET}
       NOTIFICATION_PUBLISHERS: ${NOTIFICATION_PUBLISHERS:-}
