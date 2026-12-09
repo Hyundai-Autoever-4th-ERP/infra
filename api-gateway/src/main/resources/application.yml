@@ -49,6 +49,8 @@ spring:
               uri: ${ITEM_SERVICE_URL:http://localhost:8082}
               predicates:
                 - Path=/api/v1/items/**,/api/v1/locations/**
+              filters:
+                - AccessToken
             - id: item-health
               uri: ${ITEM_SERVICE_URL:http://localhost:8082}
               predicates:
@@ -127,6 +129,8 @@ spring:
               uri: ${NOTIFICATION_SERVICE_URL:http://localhost:8086}
               predicates:
                 - Path=/api/v1/notifications/**
+              filters:
+                - AccessToken
             - id: notification-health
               uri: ${NOTIFICATION_SERVICE_URL:http://localhost:8086}
               predicates:
