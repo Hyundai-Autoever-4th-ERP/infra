@@ -62,7 +62,7 @@ class DomainRouteTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"/api/v1/vendors", "/api/v1/purchase-orders", "/api/inventory/stocks", "/api/v1/sales-orders",
-            "/api/v1/items", "/api/v1/locations/1", "/api/v1/notifications", "/internal/access-identity"})
+            "/api/v1/items", "/api/v1/locations/1", "/api/v1/notifications"})
     void requiresLoginForProtectedRoutes(String path, @LocalServerPort int port) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).GET().build();
         var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
@@ -104,27 +104,20 @@ class DomainRouteTest {
     }
 
     @ParameterizedTest
-    @CsvSource({
-        "GET,/api/v1/items,HQ_STAFF,200", "POST,/api/v1/items,BRANCH_STAFF,403",
-        "POST,/api/v1/items,HQ_STAFF,200", "GET,/api/v1/notifications/admin,HQ_STAFF,403",
-        "GET,/api/v1/notifications/admin,ADMIN,200", "GET,/api/v1/notifications,BRANCH_STAFF,200",
-        "GET,/api/v1/notifications,NOTIFICATION_PUBLISHER,403", "GET,/internal/access-identity,HQ_STAFF,200"
-    })
-    void enforcesDomainRoles(String method, String path, String role, int status, @LocalServerPort int port)
-            throws Exception {
-        String token = Jwts.builder().subject("employee").claim("role", role).claim("tokenType", "ACCESS")
-                .expiration(Date.from(Instant.now().plusSeconds(60))).signWith(SIGNING_KEY).compact();
+    @CsvSource({"GET,/api/v1/items,item", "GET,/api/v1/notifications,notification",
+            "POST,/internal/notifications/events,notification"})
+    void forwardsOnlyVerifiedAccessTokens(String method, String path, String domain,
+                                          @LocalServerPort int port) throws Exception {
+        var client = HttpClient.newHttpClient();
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
-                .header("Authorization", "Bearer " + token).header("X-User-Role", "ADMIN")
-                .method(method, HttpRequest.BodyPublishers.noBody()).build();
-        var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
-        assertEquals(status, response.statusCode());
-        if (path.equals("/internal/access-identity")) {
-            assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow());
-            var identity = new tools.jackson.databind.ObjectMapper().readTree(response.body());
-            assertEquals("employee", identity.get("subject").asString());
-            assertEquals(role, identity.get("role").asString());
-        }
+                .method(method, HttpRequest.BodyPublishers.noBody());
+        assertEquals(401, client.send(request.build(), HttpResponse.BodyHandlers.ofString()).statusCode());
+        String token = Jwts.builder().subject("caller").claim("tokenType", "ACCESS")
+                .expiration(Date.from(Instant.now().plusSeconds(60))).signWith(SIGNING_KEY).compact();
+        var response = client.send(request.header("Authorization", "Bearer " + token).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode());
+        assertEquals(domain + " " + path, response.body());
     }
 
     @AfterAll

@@ -131,6 +131,13 @@ spring:
                 - Path=/api/v1/notifications/**
               filters:
                 - AccessToken
+            - id: notification-events
+              uri: ${NOTIFICATION_SERVICE_URL:http://localhost:8086}
+              predicates:
+                - Path=/internal/notifications/events
+                - Method=POST
+              filters:
+                - AccessToken
             - id: notification-health
               uri: ${NOTIFICATION_SERVICE_URL:http://localhost:8086}
               predicates:

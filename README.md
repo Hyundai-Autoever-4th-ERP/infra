@@ -202,6 +202,6 @@ Jenkins 빌드 에이전트의 영속 볼륨 `/home/jenkins/agent/dev-deploy-his
 
 ### 부품·알림 인증과 권한
 
-Gateway는 Item·Notification 외부 요청의 액세스 토큰을 검증하고 부품 쓰기, 직원 알림함 및 관리자 조회의 역할을 확인한다. 각 서비스는 원본 Bearer 토큰으로 내부 `GET /internal/access-identity`를 호출해 검증된 `subject`와 `role`을 받는다. 서비스가 직접 JWT 서명 키를 보유할 필요가 없으며 직접 호출도 같은 인증 기준을 거친다. 이 주소는 개발 HTTPS 프록시의 공개 경로에서 제외된다.
+Gateway는 공개 업무 경로 및 내부 `POST /internal/notifications/events`의 ACCESS JWT 서명과 만료를 확인한 후 원본 Bearer 토큰을 전달한다. 각 서비스가 역할과 리소스별 업무 권한을 결정한다. 내부 발신 주소는 Compose 네트워크의 `http://gateway:8080/internal/notifications/events`이며 개발 HTTPS 프록시는 이 경로를 공개하지 않는다. 발신자는 알림 서비스의 역할·허용 목록 검사도 통과해야 한다.
 
-알림 이벤트는 기존 내부 서비스 주소로 전송한다. Notification은 발신자 역할 및 허용 목록을 확인하고, 사용자 알림 조회·읽음 처리는 로그인한 사용자의 사번으로 제한한다.
+Item #22와 Notification #16부터 각 서비스는 TCP 연결 상대가 내부 Gateway인지 확인한 후 클레임을 읽는다. 서비스 간 호출도 Gateway를 사용한다. 기존 JWT 검증 이미지를 롤백으로 사용하는 동안에는 해당 서비스에 기존 환경 설정을 유지한다.
