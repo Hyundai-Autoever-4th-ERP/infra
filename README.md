@@ -10,17 +10,16 @@
 flowchart LR
     Client["프론트엔드"] -->|HTTPS| Nginx
     subgraph EC2["개발 EC2 · erp-dev"]
-        Nginx["NGINX"] --> Gateway["Spring Cloud Gateway"]
-        Gateway -->|API 경로별 라우팅| Services["도메인 컨테이너 6개<br/>인증 · 부품 · 재고 · 구매 · 판매 · 알림"]
+        Nginx["호스트 Nginx"] --> Gateway["Gateway 활성 슬롯"]
+        Gateway --> Router["공용 내부 Nginx · domain-router"]
+        Router --> Services["서비스별 활성 슬롯<br/>인증 · 부품 · 재고 · 구매 · 판매 · 알림"]
     end
     Services -->|서비스별 DB 계정| DB[("Amazon RDS for PostgreSQL<br/>인스턴스 1개 · 데이터베이스 6개")]
 ```
 
-NGINX에서 HTTPS 연결을 처리하고, Gateway에서 요청 경로에 따라 각 도메인으로 전달합니다. CORS 설정도 Gateway에서 공통으로 관리합니다.
+개발 EC2는 `m7i-flex.large`(8 GiB)를 사용합니다. 호스트 Nginx가 HTTPS 요청을 받고, Gateway가 CORS와 경로별 라우팅을 처리합니다. 내부 Nginx 한 개가 여섯 도메인의 고정 주소를 각각의 활성 슬롯에 연결합니다.
 
-예를 들어 `GET /api/v1/items` 요청은 Gateway를 거쳐 `erp-item:8082`로 전달됩니다.
-
-개발 환경에서는 EC2와 RDS 인스턴스를 공유하되, 서비스별 컨테이너와 데이터베이스는 분리했습니다.
+예를 들어 부품 목록을 조회할 때 Gateway와 내부 호출자는 모두 `erp-item:8082`를 사용합니다. Item이 Blue에서 Green으로 바뀌어도 호출 주소는 같습니다. 내부 호출이 허용되는 서비스 조합과 최초 이관 절차는 [개발 서버 블루·그린 배포](#개발-서버-블루그린-배포)에 정리했습니다.
 
 - [Gateway 라우팅 설정](api-gateway/src/main/resources/application.yml)
 - [개발 서버 Compose](compose.dev.yaml)
@@ -37,12 +36,10 @@ Swagger UI에서 도메인을 선택해 API 명세를 확인하고 직접 호출
 | CI | 임시 PostgreSQL 실행, Gradle 테스트 및 빌드 |
 | 이미지 등록 | 빌드한 Docker 이미지를 Amazon ECR에 업로드 |
 | CD | AWS Systems Manager를 통해 개발 EC2에 배포 |
-| 배포 검증 | 헬스체크 및 외부 HTTPS API 확인 |
-| 롤백 | 배포 실패 시 직전 정상 이미지로 복구 |
+| 배포 검증 | 후보 슬롯에서 기동과 API를 확인한 뒤 전환하고, 공개 HTTPS 경로에서 슬롯과 응답을 다시 확인 |
+| 배포 확정 | 기존 Nginx 연결 처리가 끝나면 배포 이미지 digest를 기록하고 이전 슬롯을 중지. Gateway는 Jenkins에서 Swagger 실행까지 확인 |
 
-`main` 빌드가 성공하고 배포 대상이 설정되어 있으면 개발 서버에 자동으로 배포합니다. 배포 시 전체 서비스를 재시작하지 않고 해당 도메인의 컨테이너만 교체합니다.
-
-구매 서비스와 Gateway는 헬스체크 외에 공급사 목록 조회까지 확인합니다. 검증을 통과하면 이미지 digest를 기록하고, 실패하면 이전 이미지로 복구합니다.
+`main` 빌드가 성공하고 배포 대상이 설정되어 있으면 해당 서비스의 후보 슬롯으로 자동 배포합니다. 개발 서버에서는 한 번에 한 서비스만 전환합니다. 배포 중단 시 재개 방법과 Sales 업무 API 검증 범위는 [배포 판정과 복구 Wiki](https://github.com/Hyundai-Autoever-4th-ERP/infra/wiki/service-rollback)에서 확인할 수 있습니다.
 
 - [Jenkins 공통 파이프라인](vars/erpService.groovy)
 - [SSM 배포 요청](resources/erp/deploy-dev.sh)
@@ -90,13 +87,7 @@ Jenkins EC2가 중지된 동안에는 검사를 실행하지 않습니다. 서�
 
 ### 최초 설정
 
-개발 EC2의 `/opt/erp`에 다음 파일을 설치합니다.
-
-- `compose.dev.yaml`
-- `deploy-service.sh`
-- `check-dev-api.sh`
-
-두 스크립트에는 실행 권한을 부여합니다.
+[최초 이관 절차](#개발-서버-블루그린-배포)에 따라 개발 EC2의 `/opt/erp`에 Compose 파일과 배포 스크립트를 설치하고 기존 환경 파일, 검증 계정, ECR 이미지를 확인합니다.
 
 SSM 문서 `ERP-DeployServiceDev`의 기본 버전은 [서비스 허용 목록](deploy/ssm-dev.json)과 맞춰야 합니다. Jenkins Job은 infra 저장소 `main`의 `Jenkinsfile.dev`를 사용하도록 설정합니다.
 
@@ -118,7 +109,7 @@ EC2의 검증 계정 파일에는 `employeeNumber`와 `password`를 지정하고
 
 구매 서비스와 Jenkins Swagger 검증에는 `HQ_STAFF` 역할의 계정을 사용합니다.
 
-Auth 배포 시에는 검증 계정 파일과 필수 필드를 먼저 확인한 뒤 컨테이너를 교체합니다.
+Auth 배포 시에는 검증 계정 파일과 필수 필드를 먼저 확인한 뒤 후보 슬롯을 검증합니다.
 
 알림 이벤트 연동에 필요한 `NOTIFICATION_PUBLISHERS`는 발행을 허용할 서비스의 토큰 주체를 쉼표로 구분해 지정합니다.
 
