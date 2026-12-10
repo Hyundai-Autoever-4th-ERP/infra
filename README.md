@@ -8,7 +8,7 @@
 
 ```mermaid
 flowchart LR
-    Client["프론트엔드"] -->|HTTPS| Nginx
+    Client["ERP 프론트 · Swagger UI"] -->|HTTPS| Nginx
     subgraph EC2["개발 EC2 · erp-dev"]
         Nginx["호스트 Nginx"] --> Gateway["Gateway 활성 슬롯"]
         Gateway --> Router["공용 내부 Nginx · domain-router"]
@@ -19,7 +19,22 @@ flowchart LR
 
 개발 EC2는 `m7i-flex.large`(8 GiB)를 사용합니다. 호스트 Nginx가 HTTPS 요청을 받고, Gateway가 CORS와 경로별 라우팅을 처리합니다. 내부 Nginx 한 개가 여섯 도메인의 고정 주소를 각각의 활성 슬롯에 연결합니다.
 
-예를 들어 부품 목록을 조회할 때 Gateway와 내부 호출자는 모두 `erp-item:8082`를 사용합니다. Item이 Blue에서 Green으로 바뀌어도 호출 주소는 같습니다. 내부 호출이 허용되는 서비스 조합과 최초 이관 절차는 [개발 서버 블루·그린 배포](#개발-서버-블루그린-배포)에 정리했습니다.
+브라우저에서 부품을 조회하면 Gateway가 토큰을 검증한 뒤 내부 Nginx를 통해 Item으로 전달합니다. Sales가 같은 부품을 조회할 때는 내부 주소 `http://erp-item:8082`로 요청합니다. 두 경로 모두 내부 Nginx에서 Item의 활성 슬롯으로 이어지므로 배포 때 호출 주소를 바꿀 필요가 없습니다.
+
+### 서비스 간 내부 호출
+
+다음은 개발 Compose에서 다른 업무 서비스의 고정 주소로 연결할 수 있는 범위입니다. 실제 업무 호출에는 대상 API의 배포와 권한 검사가 필요합니다.
+
+| 호출 대상 | 내부 주소 | 호출 가능한 다른 업무 서비스 |
+| --- | --- | --- |
+| Auth | `erp-auth:8081` | Inventory · Procurement · Sales |
+| Item | `erp-item:8082` | Sales · Procurement · Inventory |
+| Inventory | `erp-inventory:8083` | Auth · Procurement · Sales |
+| Procurement | `erp-procurement:8084` | Auth · Inventory · Sales |
+| Sales | `erp-sales:8085` | Auth · Inventory · Procurement |
+| Notification | `erp-notification:8086` | Procurement · Inventory |
+
+Auth·Inventory·Procurement·Sales는 공통망을 사용합니다. Item은 부품 조회 전용망을, Notification은 발신 서비스별 전용망을 사용합니다. 외부 요청을 중계하는 Gateway는 여섯 서비스 모두에 연결됩니다. [서비스 흐름도 Wiki](https://github.com/Hyundai-Autoever-4th-ERP/infra/wiki/service-architecture) · [블루·그린 네트워크 설정](compose.blue-green.yaml)
 
 - [Gateway 라우팅 설정](api-gateway/src/main/resources/application.yml)
 - [개발 서버 Compose](compose.dev.yaml)
@@ -55,14 +70,6 @@ Jenkins의 `erp-dev-release`에서 배포할 서비스와 전체 커밋 SHA를 �
 빌드에 실패하면 배포하지 않습니다. 배포 이력에서 서비스, 커밋 SHA, ECR 이미지 digest를 확인할 수 있습니다.
 
 [Jenkinsfile.dev](Jenkinsfile.dev)
-
-### EKS 시연 환경 배포
-
-기본 배포 대상은 개발 EC2입니다.
-
-EKS에 배포하려면 `DEPLOY`에서 EKS를 선택합니다. 이 경우 개발 EC2 배포는 건너뜁니다.
-
-`EKS_DIGEST`를 지정하면 해당 서비스의 ECR에서 이미지를 확인한 뒤 지정한 이미지로 배포합니다.
 
 ### SQL 변경 검증
 
