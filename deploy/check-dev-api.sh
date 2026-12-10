@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-base=https://3.35.239.80
+base=${ERP_SMOKE_BASE:-https://3.35.239.80}
 domain=${1#erp-}
 tmp=$(mktemp)
 auth_header=$(mktemp)
@@ -49,7 +49,7 @@ check_domain() {
         notification) route=/api/v1/notifications ;;
         auth) route=/api/auth/login; method=post ;;
         inventory) route=/api/inventory/warehouses; query= ;;
-        sales) ;;
+        sales) route=/api/v1/sales-orders; query='?size=10' ;;
         *) echo "Unknown domain: $name" >&2; return 1 ;;
     esac
     curl -fsS --max-time 10 "$base/docs/$name" > "$tmp" || return 1
@@ -95,7 +95,7 @@ PY
         set -- --header "@$auth_header"
     elif [ -f "$header" ]; then
         set -- --header "@$header"
-    elif [ "$name" = item ] || [ "$name" = notification ]; then
+    elif [ "$name" = item ] || [ "$name" = notification ] || [ "$name" = sales ]; then
         login || return 1
         set -- --header "@$auth_header"
     fi
@@ -116,7 +116,7 @@ if domain == "inventory":
     if not (isinstance(body, dict) and body.get("success") is True
             and isinstance(body.get("data"), list) and "error" in body and body["error"] is None):
         sys.exit("inventory: expected success=true, an array at data and error=null")
-elif domain in ("item", "notification") or wrapped_vendor:
+elif domain in ("item", "notification", "sales") or wrapped_vendor:
     data = body.get("data") if isinstance(body, dict) else None
     if not isinstance(data, dict) or not isinstance(data.get("content"), list):
         sys.exit(f"{sys.argv[2]}: expected a list at data.content")
@@ -126,6 +126,18 @@ PY
     echo "$name: GET $route 200, list response verified"
 }
 
+# Direct probe from the candidate's trusted router, or from a real caller namespace.
+if [ "${2:-}" = item-peer ]; then
+    login
+    case "$3" in item-blue|item-green|erp-item) ;; *) exit 2 ;; esac
+    case "$4" in
+        router) docker exec -i "$5" curl -fsS --max-time 10 --header @- "http://$3:8082/api/v1/items?size=1" < "$auth_header" > "$tmp" ;;
+        caller) docker run --rm -i --network "container:$5" --entrypoint curl "$6" -fsS --max-time 10 --header @- "http://$3:8082/api/v1/items?size=1" < "$auth_header" > "$tmp" ;;
+        *) exit 2 ;;
+    esac
+    python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if isinstance(r.get("data",{}).get("content"),list) else 1)' "$tmp"
+    exit
+fi
 if [ "$domain" = api-gateway ]; then
     curl -fsS --max-time 10 "$base/swagger-ui/index.html" > "$tmp"
     grep -q 'swagger-ui-bundle' "$tmp"
