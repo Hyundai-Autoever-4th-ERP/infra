@@ -6,24 +6,41 @@
 
 ## 개발 환경 아키텍처
 
+개발 EC2(`m7i-flex.large`, 8 GiB)에서 Gateway와 여섯 업무 서비스는 각각 Blue·Green 슬롯을 사용합니다. 배포 중에는 Nginx가 새 요청을 어느 슬롯으로 보낼지 전환합니다. 각 서비스는 공용 RDS 인스턴스 안의 자기 데이터베이스를 사용합니다.
+
+### 브라우저에서 업무 API를 호출할 때
+
 ```mermaid
-flowchart LR
-    Client["ERP 프론트 · Swagger UI"] -->|HTTPS| Nginx
-    subgraph EC2["개발 EC2 · erp-dev"]
-        Nginx["호스트 Nginx"] --> Gateway["Gateway 활성 슬롯"]
-        Gateway --> Router["공용 내부 Nginx · domain-router"]
-        Router --> Services["서비스별 활성 슬롯<br/>인증 · 부품 · 재고 · 구매 · 판매 · 알림"]
+flowchart TD
+    client["ERP 프론트 · Swagger UI"] -->|HTTPS| host
+    subgraph ec2["개발 EC2"]
+        host["호스트 Nginx"] --> gw["활성 Gateway"]
+        gw -->|API 경로별 전달| router["공용 내부 Nginx · domain-router"]
+        router --> auth["Auth · 인증"]
+        router --> item["Item · 부품"]
+        router --> inv["Inventory · 재고"]
+        router --> proc["Procurement · 구매"]
+        router --> sales["Sales · 판매"]
+        router --> notif["Notification · 알림"]
     end
-    Services -->|서비스별 DB 계정| DB[("Amazon RDS for PostgreSQL<br/>인스턴스 1개 · 데이터베이스 6개")]
+    auth & item & inv & proc & sales & notif --> db[("RDS PostgreSQL · 서비스별 DB 6개")]
 ```
 
-개발 EC2는 `m7i-flex.large`(8 GiB)를 사용합니다. 호스트 Nginx가 HTTPS 요청을 받고, Gateway가 CORS와 경로별 라우팅을 처리합니다. 내부 Nginx 한 개가 여섯 도메인의 고정 주소를 각각의 활성 슬롯에 연결합니다.
-
-브라우저에서 부품을 조회하면 Gateway가 토큰을 검증한 뒤 내부 Nginx를 통해 Item으로 전달합니다. Sales가 같은 부품을 조회할 때는 내부 주소 `http://erp-item:8082`로 요청합니다. 두 경로 모두 내부 Nginx에서 Item의 활성 슬롯으로 이어지므로 배포 때 호출 주소를 바꿀 필요가 없습니다.
+로그인 요청은 Gateway와 내부 Nginx를 거쳐 Auth로 갑니다. 로그인 후 부품 목록(`GET /api/v1/items`)을 열면 Gateway가 토큰을 검증하고 Item이 조회 권한을 확인한 뒤 부품 DB에서 목록을 읽습니다.
 
 ### 서비스 간 내부 호출
 
-다음은 개발 Compose에서 다른 업무 서비스의 고정 주소로 연결할 수 있는 범위입니다. 실제 업무 호출에는 대상 API의 배포와 권한 검사가 필요합니다.
+```mermaid
+flowchart LR
+    common["Auth · Inventory · Procurement · Sales"] -->|공통망| router["공용 내부 Nginx 한 개"]
+    itemCallers["Sales · Procurement · Inventory"] -->|부품 조회망| router
+    notifyCallers["Procurement · Inventory"] -->|발신자별 알림망| router
+    router -->|공통망으로 들어온 요청| commonTargets["Auth · Inventory · Procurement · Sales 활성 슬롯"]
+    router -->|부품 조회망으로 들어온 요청| item["Item 활성 슬롯"]
+    router -->|알림망으로 들어온 요청| notify["Notification 활성 슬롯"]
+```
+
+예를 들어 Sales는 `http://erp-item:8082`로 부품을 조회합니다. 요청은 부품 조회망의 내부 Nginx를 거쳐 Item의 활성 슬롯에 도달하므로 배포 중에도 호출 주소는 같습니다. 아래 표는 Compose에서 연결할 수 있는 범위입니다. 실제 업무 연동에는 대상 API의 배포와 권한 확인이 필요합니다.
 
 | 호출 대상 | 내부 주소 | 호출 가능한 다른 업무 서비스 |
 | --- | --- | --- |
