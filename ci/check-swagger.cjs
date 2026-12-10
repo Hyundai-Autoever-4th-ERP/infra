@@ -1,7 +1,7 @@
 const { chromium, request } = require('playwright');
 const assert = require('node:assert/strict');
 
-const base = process.env.DEV_GATEWAY_URL || 'https://3.35.239.80';
+const base = process.env.DEV_GATEWAY_URL || 'https://cog-erp.duckdns.org';
 
 async function login(client) {
   const employeeNumber = process.env.HQ_STAFF_EMPLOYEE_NUMBER;
