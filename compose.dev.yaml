@@ -21,11 +21,38 @@ services:
       - "${GATEWAY_BIND:-127.0.0.1}:8080:8080"
     logging: *dev-logging
     restart: unless-stopped
+  redis:
+    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    environment:
+      REDISCLI_AUTH: ${AUTH_REDIS_PASSWORD:?Set AUTH_REDIS_PASSWORD}
+    command:
+      - sh
+      - -ec
+      - |
+        hash=$$(printf '%s' "$$REDISCLI_AUTH" | sha256sum | cut -d' ' -f1)
+        exec docker-entrypoint.sh redis-server --user default on "#$$hash" '~*' '&*' '+@all' \
+          --appendonly yes --maxmemory 128mb --maxmemory-policy noeviction
+    networks: [auth-cache]
+    volumes: [auth-redis-data:/data]
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --raw ping | grep -qx PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    logging: *dev-logging
+    restart: unless-stopped
   erp-auth:
     image: ${AUTH_IMAGE:-erp-auth:unreleased}
+    networks: [default, auth-cache]
+    depends_on:
+      redis: {condition: service_healthy}
     ports:
       - "127.0.0.1:8081:8081"
     environment:
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_DATA_REDIS_PASSWORD: ${AUTH_REDIS_PASSWORD:?Set AUTH_REDIS_PASSWORD}
       SPRING_DATASOURCE_URL: ${AUTH_DB_URL:?Set AUTH_DB_URL}
       JWT_SECRET: ${JWT_SECRET:?Set development JWT_SECRET}
       SPRING_DATASOURCE_USERNAME: auth_app
@@ -84,3 +111,9 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${NOTIFICATION_DB_PASSWORD:?Set NOTIFICATION_DB_PASSWORD}
     logging: *dev-logging
     restart: unless-stopped
+
+networks:
+  auth-cache: {internal: true}
+
+volumes:
+  auth-redis-data: {}
