@@ -17,6 +17,7 @@ flowchart TD
         host["호스트 Nginx"] --> gw["활성 Gateway"]
         gw -->|API 경로별 전달| router["공용 내부 Nginx · domain-router"]
         router --> auth["Auth · 인증"]
+        auth -.->|Auth 전용망 · 연결 준비| redis[("Redis · redis:6379")]
         router --> item["Item · 부품"]
         router --> inv["Inventory · 재고"]
         router --> proc["Procurement · 구매"]
@@ -59,7 +60,7 @@ flowchart LR
 
 ### Auth 전용 Redis
 
-개발 서버의 Auth Blue·Green 슬롯은 같은 `redis:6379`에 연결합니다. Redis는 Auth 전용 내부망에서만 접근할 수 있고, 데이터는 전용 볼륨에 보관합니다. 개발 서버의 `/opt/erp/.env`에 `AUTH_REDIS_PASSWORD`를 설정하면 Compose가 두 슬롯에 `SPRING_DATA_REDIS_HOST`, `SPRING_DATA_REDIS_PORT`, `SPRING_DATA_REDIS_PASSWORD`를 전달합니다.
+개발 서버의 Auth Blue·Green 슬롯은 같은 `redis:6379`에 연결합니다. Auth #17 기준 Refresh Token은 PostgreSQL의 `refresh_token` 테이블에 저장합니다. Redis는 Auth 전용 내부망에서만 접근할 수 있고, 데이터는 전용 볼륨에 보관합니다. 개발 서버의 `/opt/erp/.env`에 `AUTH_REDIS_PASSWORD`를 설정하면 Compose가 두 슬롯에 `SPRING_DATA_REDIS_HOST`, `SPRING_DATA_REDIS_PORT`, `SPRING_DATA_REDIS_PASSWORD`를 전달합니다.
 
 ## CI/CD
 
