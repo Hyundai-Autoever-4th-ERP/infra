@@ -54,7 +54,9 @@ flowchart LR
 
 부품을 내부에서 조회할 때는 검증된 사용자의 Bearer 토큰을 전달합니다. 알림 이벤트를 발신할 때는 호출 서비스의 이름이 `sub`에 담긴 발신용 토큰을 사용합니다. [서비스별 호출 경로와 권한](https://github.com/Hyundai-Autoever-4th-ERP/infra/wiki/service-architecture)
 
-- [개발 서버 통합 Swagger](https://3.35.239.80/swagger-ui/index.html)
+Duck DNS의 A 레코드는 각 EC2의 고정 IP를 가리킵니다. 도메인 인증서는 각 서버의 기존 Certbot 타이머가 갱신합니다. Nginx 설정은 개발 EC2의 `/etc/nginx/conf.d/zz-cog-erp.conf`와 Jenkins EC2의 `/opt/erp-jenkins-edge/zz-cog-jenkins.conf`에 배치합니다. [도메인별 Nginx 설정](deploy/nginx)
+
+- [개발 서버 통합 Swagger](https://cog-erp.duckdns.org/swagger-ui/index.html)
 - [Gateway 라우팅 설정](api-gateway/src/main/resources/application.yml)
 - [서비스별 네트워크 설정](compose.blue-green.yaml)
 
@@ -76,6 +78,7 @@ flowchart LR
 
 `main` 빌드가 성공하고 배포 대상이 설정되어 있으면 해당 서비스의 후보 슬롯으로 자동 배포합니다. 개발 서버에서는 한 번에 한 서비스만 전환합니다. 배포 중단 시 재개 방법과 Sales 업무 API 검증 범위는 [배포 판정과 복구 Wiki](https://github.com/Hyundai-Autoever-4th-ERP/infra/wiki/service-rollback)에서 확인할 수 있습니다.
 
+- [Jenkins 빌드 대시보드](https://cog-jenkins.duckdns.org/)
 - [Jenkins 공통 파이프라인](vars/erpService.groovy)
 - [SSM 배포 요청](resources/erp/deploy-dev.sh)
 - [EC2 배포 스크립트](deploy/deploy-service.sh)
