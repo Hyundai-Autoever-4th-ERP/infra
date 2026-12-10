@@ -2,7 +2,7 @@
 
 현대파츠 ERP의 API Gateway, 개발 서버 구성, Jenkins 공통 파이프라인을 관리하는 저장소입니다.
 
-각 도메인은 독립된 저장소에서 개발하며, 개발 서버에서는 하나의 HTTPS 주소로 전체 API에 접근할 수 있도록 구성했습니다.
+[통합 Swagger](https://cog-erp.duckdns.org/swagger-ui/index.html) · [API 기본 주소](https://cog-erp.duckdns.org) · [Jenkins](https://cog-jenkins.duckdns.org/)
 
 ## 개발 환경 아키텍처
 
@@ -56,13 +56,12 @@ flowchart LR
 
 Duck DNS의 A 레코드는 각 EC2의 고정 IP를 가리킵니다. 도메인 인증서는 각 서버의 기존 Certbot 타이머가 갱신합니다. Nginx 설정은 개발 EC2의 `/etc/nginx/conf.d/zz-cog-erp.conf`와 Jenkins EC2의 `/opt/erp-jenkins-edge/zz-cog-jenkins.conf`에 배치합니다. [도메인별 Nginx 설정](deploy/nginx)
 
-- [개발 서버 통합 Swagger](https://cog-erp.duckdns.org/swagger-ui/index.html)
 - [Gateway 라우팅 설정](api-gateway/src/main/resources/application.yml)
 - [서비스별 네트워크 설정](compose.blue-green.yaml)
 
 ### Auth 전용 Redis
 
-개발 서버의 Auth Blue·Green 슬롯은 같은 `redis:6379`에 연결합니다. Auth #17 기준 Refresh Token은 PostgreSQL의 `refresh_token` 테이블에 저장합니다. Redis는 Auth 전용 내부망에서만 접근할 수 있고, 데이터는 전용 볼륨에 보관합니다. 개발 서버의 `/opt/erp/.env`에 `AUTH_REDIS_PASSWORD`를 설정하면 Compose가 두 슬롯에 `SPRING_DATA_REDIS_HOST`, `SPRING_DATA_REDIS_PORT`, `SPRING_DATA_REDIS_PASSWORD`를 전달합니다.
+개발 서버의 Auth Blue·Green 슬롯은 같은 `redis:6379`에 연결합니다. Auth는 Refresh Token의 해시를 PostgreSQL의 `refresh_token` 테이블에 저장합니다. Redis는 Auth 전용 내부망에서만 접근할 수 있고, 데이터는 전용 볼륨에 보관합니다. 개발 서버의 `/opt/erp/.env`에 `AUTH_REDIS_PASSWORD`를 설정하면 Compose가 두 슬롯에 `SPRING_DATA_REDIS_HOST`, `SPRING_DATA_REDIS_PORT`, `SPRING_DATA_REDIS_PASSWORD`를 전달합니다.
 
 ## CI/CD
 
@@ -76,9 +75,8 @@ Duck DNS의 A 레코드는 각 EC2의 고정 IP를 가리킵니다. 도메인 �
 | 배포 검증 | 후보 슬롯에서 기동과 API를 확인한 뒤 전환하고, 공개 HTTPS 경로에서 슬롯과 응답을 다시 확인 |
 | 배포 확정 | 기존 Nginx 연결 처리가 끝나면 배포 이미지 digest를 기록하고 이전 슬롯을 중지. Gateway는 Jenkins에서 Swagger 실행까지 확인 |
 
-`main` 빌드가 성공하고 배포 대상이 설정되어 있으면 해당 서비스의 후보 슬롯으로 자동 배포합니다. 개발 서버에서는 한 번에 한 서비스만 전환합니다. 배포 중단 시 재개 방법과 Sales 업무 API 검증 범위는 [배포 판정과 복구 Wiki](https://github.com/Hyundai-Autoever-4th-ERP/infra/wiki/service-rollback)에서 확인할 수 있습니다.
+`main` 빌드가 성공하고 배포 대상이 설정되어 있으면 해당 서비스의 후보 슬롯으로 자동 배포합니다. 특정 버전을 검증할 때는 Jenkins의 `erp-dev-release`에서 해당 서비스의 `develop`에 병합된 커밋을 지정할 수 있습니다. 개발 서버에서는 한 번에 한 서비스만 전환합니다. 배포 중단 시 재개 방법과 Sales 업무 API 검증 범위는 [배포 판정과 복구 Wiki](https://github.com/Hyundai-Autoever-4th-ERP/infra/wiki/service-rollback)에서 확인할 수 있습니다.
 
-- [Jenkins 빌드 대시보드](https://cog-jenkins.duckdns.org/)
 - [Jenkins 공통 파이프라인](vars/erpService.groovy)
 - [SSM 배포 요청](resources/erp/deploy-dev.sh)
 - [EC2 배포 스크립트](deploy/deploy-service.sh)
