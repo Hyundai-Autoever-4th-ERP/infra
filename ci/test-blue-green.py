@@ -1,4 +1,4 @@
-"""Run the production slot switch with real Nginx, Gateway and Item on isolated Docker networks.
+"""Run the production slot switch with Nginx, Gateway, Item and five isolated HTTP fixture applications.
 
 BG_TEST_GATEWAY and BG_TEST_ITEM must be locally available images of the two applications.
 """
@@ -35,6 +35,9 @@ def test_header(key):
     return "Bearer " + (message + b"." + encode(hmac.digest(key.encode(), message, hashlib.sha256))).decode()
 
 
+FIXTURE_PORTS = {"auth": 8081, "inventory": 8083, "procurement": 8084, "sales": 8085, "notification": 8086}
+
+
 class RecoveryTest(unittest.TestCase):
     def test_interruption_and_stale_receipts(self):
         with tempfile.TemporaryDirectory() as root, patch.object(bg, "JOURNAL", Path(root) / "transition"):
@@ -55,6 +58,14 @@ class RecoveryTest(unittest.TestCase):
                 probe.side_effect = RuntimeError("unhealthy")
                 bg.release("api-gateway", "", "pending", "")
                 finish.assert_called_with(tx, False)
+
+    def test_sales_acceptance_follows_live_api_contract(self):
+        for paths, expected in (({}, True), ({"/api/v1/sales-orders": {"get": {}}}, False)):
+            with self.subTest(paths=paths), patch.object(bg, "run", return_value=json.dumps(
+                    {"openapi": "3.0.1", "paths": paths})):
+                self.assertEqual(bg.sales_has_empty_spec("green"), expected)
+        with patch.object(bg, "run", return_value='{"paths":{}}'), self.assertRaisesRegex(RuntimeError, "OpenAPI"):
+            bg.sales_has_empty_spec("green")
 
     def test_capacity_rejection_never_starts_a_slot(self):
         with tempfile.TemporaryDirectory() as root, patch.object(bg, "JOURNAL", Path(root) / "transition"), \
@@ -84,6 +95,8 @@ class SlotTest(unittest.TestCase):
         for domain in ["AUTH", "ITEM", "SALES", "INVENTORY", "PROCUREMENT", "NOTIFICATION"]:
             settings[domain + "_DB_URL"] = "jdbc:postgresql://db:5432/item"
             settings[domain + "_DB_PASSWORD"] = "local-test"
+        for domain in FIXTURE_PORTS:
+            settings[domain.upper() + "_IMAGE"] = NGINX
         Path(".env").write_text("".join(f"{k}={v}\n" for k, v in settings.items()))
         Path("edge").mkdir()
         host_route = Path("edge/active.inc")
@@ -102,11 +115,18 @@ services:
     environment: {{POSTGRES_USER: item_app, POSTGRES_PASSWORD: local-test, POSTGRES_DB: item}}
     networks: [item-backend]
     healthcheck: {{test: ["CMD-SHELL","pg_isready -U item_app"], interval: 1s, timeout: 3s, retries: 30}}
-  erp-sales:
-    image: {NGINX}
-    entrypoint: [sleep, infinity]
-    ports: !reset []
 """)
+        # A distinct response per slot detects a correct marker with an incorrect upstream.
+        with Path("fixture.yaml").open("a") as overlay:
+            for domain, port in FIXTURE_PORTS.items():
+                for slot in ("blue", "green"):
+                    name = f"{domain}-{slot}"
+                    Path(name + ".conf").write_text(
+                        f"server {{ listen {port}; default_type application/json; "
+                        """location = /v3/api-docs { return 200 '{"openapi":"3.0.1","paths":{}}'; } """
+                        "location / { "
+                        f"""return 200 '{{"status":"UP","fixture":"{name}","peer":"$remote_addr"}}'; }} }}\n""")
+                    overlay.write(f"  {name}:\n    volumes: [./{name}.conf:/etc/nginx/conf.d/default.conf:ro]\n")
         compose = bg.COMPOSE + ["-f", "fixture.yaml"]
         runner = bg.run
         with patch.object(bg, "COMPOSE", compose), patch.object(bg, "HOST_ROUTE", host_route):
@@ -126,11 +146,11 @@ services:
             for svc in bg.PREFIX:
                 bg.write(*bg.route(svc, "blue"))
             self.addCleanup(subprocess.run, [*compose, "--profile", "slots", "down", "-v"], check=True)
-            call(*compose, "up", "-d", "--wait", "db", "gateway", "edge", "erp-item", "erp-sales")
-            call(*compose, "up", "-d", "gateway-blue", "item-blue")
+            call(*compose, "up", "-d", "--wait", "db", "gateway", "edge", "domain-router")
+            call(*compose, "up", "-d", "--no-deps", *(bg.slot_name(s, "blue") for s in bg.PREFIX))
             addr = call(*compose, "port", "gateway", "38080", capture=True)
             # Keep a caller in the Sales network namespace throughout the switches.
-            sales = bg.container("erp-sales")
+            sales = bg.container("sales-blue")
             lookup = subprocess.run(["docker", "run", "--rm", "--network",
                                      settings["COMPOSE_PROJECT_NAME"] + "_default", "--entrypoint", "getent",
                                      NGINX, "hosts", "erp-item"], capture_output=True)
@@ -148,14 +168,35 @@ services:
                     self.assertIsInstance(json.load(response)["data"]["content"], list)
                     return response.headers["X-ERP-Gateway-Slot"], response.headers["X-ERP-Item-Slot"]
 
+            def assert_fixture(domain, slot):
+                with urllib.request.urlopen(f"http://{addr}/health/{domain}", timeout=5) as resp:
+                    self.assertEqual(resp.headers[f"X-ERP-{domain.title()}-Slot"], slot)
+                    self.assertEqual(json.load(resp)["fixture"], domain + "-" + slot)
+
+            def assert_notification_peers(slot):
+                # The fixture reports the TCP peer seen by the upstream, as the real app does.
+                notification = "notification-" + slot
+                for source, peer_name in (("gateway", "gateway"),
+                                          ("procurement-" + slot, "erp-procurement"),
+                                          ("inventory-" + slot, "erp-inventory")):
+                    reply = call(*compose, "exec", "-T", source, "curl", "-fsS", "--max-time", "4",
+                                 "http://erp-notification:8086/actuator/health", capture=True)
+                    remote = json.loads(reply)["peer"]
+                    dns = call(*compose, "exec", "-T", notification, "getent", "hosts", peer_name, capture=True)
+                    self.assertEqual(remote, dns.split()[0], source)
+                # Other domain slots do not have a Notification ingress or backend interface.
+                for source in ("sales-" + slot, "auth-" + slot):
+                    lookup = subprocess.run([*compose, "exec", "-T", source, "getent", "hosts",
+                                             "erp-notification"], capture_output=True)
+                    self.assertEqual(lookup.returncode, 2, source)
+
             with patch.object(bg, "run", side_effect=call), patch.object(bg, "check_capacity"):
-                for svc in bg.PREFIX:
-                    self.wait_until(lambda s=svc: call(*compose, "exec", "-T", "gateway" if s == "api-gateway" else "erp-item",
-                        "curl", "-fsS", "http://127.0.0.1:8080/actuator/health" if s == "api-gateway" else
-                        "http://item-blue:8082/actuator/health", capture=True))
+                self.wait_until(lambda: call(*compose, "exec", "-T", "gateway", "curl", "-fsS",
+                                            "http://127.0.0.1:8080/actuator/health", capture=True))
                 self.wait_until(external)
                 self.assertEqual(external(), ("blue", "blue"))
                 direct()
+                assert_notification_peers("blue")
                 stop = threading.Event()
                 def traffic(fn):
                     count = 0
@@ -164,12 +205,21 @@ services:
                         count += 1
                         time.sleep(.05)
                     return count
-                def probe(svc, slot, public):
+                def probe(svc, slot, public, allow_empty_sales=False):
+                    if svc.removeprefix("erp-") in FIXTURE_PORTS:
+                        name = svc.removeprefix("erp-")
+                        if public:
+                            self.wait_until(lambda: assert_fixture(name, slot))
+                        else:
+                            reply = call(*compose, "exec", "-T", "domain-router", "curl", "-fsS",
+                                         f"http://{bg.candidate_address(svc, slot)}/actuator/health", capture=True)
+                            self.assertEqual(json.loads(reply)["fixture"], name + "-" + slot)
+                        return
                     if public:
                         self.wait_until(lambda: self.assertEqual(external()[0 if svc == "api-gateway" else 1], slot))
                         direct()
                     elif svc == "erp-item":
-                        direct("item-" + slot, bg.container("erp-item"))
+                        direct("item-" + slot, bg.container("domain-router"))
                     else:
                         call(*compose, "exec", "-T", "gateway", "curl", "-fsS",
                              f"http://127.0.0.1:{bg.PORTS[slot]}/actuator/health", capture=True)
@@ -192,7 +242,7 @@ services:
                                     self.assertEqual(external(), ("blue","blue"))
                             self.assertEqual(external(), ("blue","green"))
                             # Reject the next Item candidate after switching and restore green.
-                            def reject(svc, slot, public):
+                            def reject(svc, slot, public, allow_empty_sales=False):
                                 probe(svc, slot, public)
                                 if public and slot == "blue":
                                     raise RuntimeError("failed acceptance")
@@ -203,6 +253,30 @@ services:
                     finally:
                         stop.set()
                     print("Continuous successful requests (Gateway, Sales):", [f.result() for f in futures])
+
+                expected = dict.fromkeys(FIXTURE_PORTS, "blue")
+                with patch.object(bg, "probe", side_effect=probe):
+                    for domain in expected:
+                        self.wait_until(lambda d=domain: assert_fixture(d, "blue"))
+                    for domain in expected:
+                        with self.subTest(domain=domain):
+                            bg.release("erp-" + domain, NGINX, "deploy", "integration")
+                            expected[domain] = "green"
+                            for name, slot in expected.items():
+                                assert_fixture(name, slot)
+                            self.assertEqual(external(), ("blue", "green"))
+                # A rejected release of a second domain restores it without changing the others.
+                def reject_sales(svc, slot, public, allow_empty_sales=False):
+                    probe(svc, slot, public)
+                    if svc == "erp-sales" and slot == "blue" and public:
+                        raise RuntimeError("failed sales acceptance")
+                with patch.object(bg, "probe", side_effect=reject_sales):
+                    with self.assertRaisesRegex(RuntimeError, "failed sales acceptance"):
+                        bg.release("erp-sales", NGINX, "deploy", "rollback-test")
+                for domain in expected:
+                    assert_fixture(domain, "green")
+                assert_notification_peers("green")
+                direct(source=bg.container("sales-green"))
 
     @staticmethod
     def wait_until(fn):

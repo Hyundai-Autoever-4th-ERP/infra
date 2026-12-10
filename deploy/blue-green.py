@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gateway/Item pilot. The host deploy-service entry point holds .deploy.lock."""
+"""The host deploy-service entry point holds .deploy.lock during slot transitions."""
 import json
 import os
 import subprocess
@@ -14,8 +14,11 @@ PINS = ROOT / "slots.env"
 HOST_ROUTE = Path("/etc/nginx/erp-gateway-route.inc")
 ITEM_ROUTE = ROOT / "item-routes/default.conf"
 PORTS = {"blue": 8080, "green": 18080}
-PREFIX = {"api-gateway": "gateway", "erp-item": "item"}
-IMAGE_KEYS = {"api-gateway": "GATEWAY_IMAGE", "erp-item": "ITEM_IMAGE"}
+DOMAIN_PORTS = {"auth": 8081, "item": 8082, "inventory": 8083, "procurement": 8084,
+                "sales": 8085, "notification": 8086}
+PREFIX = {"api-gateway": "gateway", **{"erp-" + name: name for name in DOMAIN_PORTS}}
+IMAGE_KEYS = {service: name.upper() + "_IMAGE" for service, name in PREFIX.items()}
+ROUTER = "domain-router"
 COMPOSE = ["docker", "compose", "--env-file", ".env", "--env-file", "deployed.env",
            "--env-file", str(PINS), "-f", "compose.dev.yaml", "-f", "compose.blue-green.yaml"]
 
@@ -49,11 +52,23 @@ def pin(path, key, value):
 def route(service, slot):
     if service == "api-gateway":
         return HOST_ROUTE, f"proxy_pass http://127.0.0.1:{PORTS[slot]};\nadd_header X-ERP-Gateway-Slot {slot} always;\n"
-    return ITEM_ROUTE, (
-        "server {\n  listen 8082;\n  resolver 127.0.0.11 valid=5s ipv6=off;\n"
-        f"  set $target item-{slot}:8082;\n  location / {{\n    proxy_pass http://$target;\n"
-        f"    proxy_hide_header X-ERP-Item-Slot;\n    add_header X-ERP-Item-Slot {slot} always;\n  }}\n}}\n"
-    )
+    domain = PREFIX[service]
+    port = DOMAIN_PORTS[domain]
+    header = f"X-ERP-{domain.title()}-Slot"
+    if domain == "notification":
+        # Each inbound and outbound network pair preserves the original caller identity.
+        servers = [(f"notify-in-{caller}", f"{domain}-{slot}-from-{caller}")
+                   for caller in ("gateway", "procurement", "inventory")]
+    else:
+        listener = "item-ingress" if domain == "item" else "domain-ingress"
+        servers = [(listener, f"{domain}-{slot}")]
+    config = ""
+    for listener, upstream in servers:
+        config += (f"server {{\n  listen {listener}:{port};\n  resolver 127.0.0.11 valid=5s ipv6=off;\n"
+                   f"  set $target {upstream}:{port};\n  location / {{\n    proxy_pass http://$target;\n"
+                   f"    proxy_hide_header {header};\n    add_header {header} {slot} always;\n  }}\n}}\n")
+    path = ITEM_ROUTE if domain == "item" else ITEM_ROUTE.with_name(domain + ".conf")
+    return path, config
 
 
 def switch(service, slot):
@@ -63,8 +78,8 @@ def switch(service, slot):
         run("nginx", "-t")
         run("systemctl", "reload", "nginx")
     else:
-        run(*COMPOSE, "exec", "-T", "erp-item", "nginx", "-t")
-        run(*COMPOSE, "exec", "-T", "erp-item", "nginx", "-s", "reload")
+        run(*COMPOSE, "exec", "-T", ROUTER, "nginx", "-t")
+        run(*COMPOSE, "exec", "-T", ROUTER, "nginx", "-s", "reload")
 
 
 def active(service):
@@ -90,12 +105,20 @@ def image_of(name):
     return run("docker", "inspect", "-f", "{{.Config.Image}}", container(name), capture=True)
 
 
+def candidate_address(service, slot):
+    domain = PREFIX[service]
+    name = slot_name(service, slot)
+    if domain == "notification":
+        name += "-from-gateway"
+    return f"{name}:{DOMAIN_PORTS[domain]}"
+
+
 def readiness(service, slot):
     if service == "api-gateway":
         command = ["curl", "-fsS", "--max-time", "2", f"http://127.0.0.1:{PORTS[slot]}/actuator/health"]
     else:
-        command = [*COMPOSE, "exec", "-T", "erp-item", "curl", "-fsS", "--max-time", "2",
-                   f"http://item-{slot}:8082/actuator/health"]
+        command = [*COMPOSE, "exec", "-T", ROUTER, "curl", "-fsS", "--max-time", "2",
+                   f"http://{candidate_address(service, slot)}/actuator/health"]
     for _ in range(45):
         try:
             if json.loads(run(*command, capture=True)).get("status") == "UP":
@@ -106,11 +129,13 @@ def readiness(service, slot):
     raise RuntimeError(f"Readiness failed for {service} {slot}")
 
 
-def probe(service, slot, public):
+def probe(service, slot, public, allow_empty_sales=False):
     check = "./check-dev-api.sh"
+    smoke_env = {**os.environ, "ERP_EXPECT_EMPTY_SALES": "true" if allow_empty_sales else "false"}
+    domain = PREFIX[service]
     if public:
-        header = "X-ERP-Gateway-Slot" if service == "api-gateway" else "X-ERP-Item-Slot"
-        path = "/swagger-ui/index.html" if service == "api-gateway" else "/docs/item"
+        header = f"X-ERP-{domain.title()}-Slot"
+        path = "/swagger-ui/index.html" if service == "api-gateway" else f"/docs/{domain}"
         for _ in range(15):
             response = run("curl", "-fsS", "--max-time", "5", "-D", "-", "-o", "/dev/null",
                            "https://3.35.239.80" + path, capture=True)
@@ -119,15 +144,27 @@ def probe(service, slot, public):
             time.sleep(1)
         else:
             raise RuntimeError(f"Public route did not reach {service} {slot}")
-        run(check, service)
+        run(check, service, env=smoke_env)
         if service == "erp-item":
-            router = container("erp-item")
-            run(check, service, "item-peer", "erp-item", "caller", container("erp-sales"),
+            router = container(ROUTER)
+            sales = slot_name("erp-sales", active("erp-sales"))
+            run(check, service, "item-peer", "erp-item", "caller", container(sales),
                 run("docker", "inspect", "-f", "{{.Image}}", router, capture=True))
     elif service == "api-gateway":
-        run(check, service, env={**os.environ, "ERP_SMOKE_BASE": f"http://127.0.0.1:{PORTS[slot]}"})
+        run(check, service, env={**smoke_env, "ERP_SMOKE_BASE": f"http://127.0.0.1:{PORTS[slot]}"})
+    elif service == "erp-item":
+        run(check, service, "item-peer", slot_name(service, slot), "router", container(ROUTER))
     else:
-        run(check, service, "item-peer", slot_name(service, slot), "router", container("erp-item"))
+        run(check, service, "candidate", candidate_address(service, slot), container(ROUTER), env=smoke_env)
+
+
+def sales_has_empty_spec(slot):
+    body = run(*COMPOSE, "exec", "-T", ROUTER, "curl", "-fsS", "--max-time", "10",
+               f"http://{candidate_address('erp-sales', slot)}/v3/api-docs", capture=True)
+    spec = json.loads(body)
+    if not spec.get("openapi") or not isinstance(spec.get("paths"), dict):
+        raise RuntimeError("Invalid OpenAPI document from live Sales")
+    return not spec["paths"]
 
 
 def finish(tx, commit):
@@ -140,11 +177,11 @@ def finish(tx, commit):
     if image_of(slot_name(svc, live)) != ref:
         raise RuntimeError("Live slot image differs from the recorded release")
     switch(svc, live)
-    probe(svc, live, True)
+    probe(svc, live, True, tx.get("allow_empty_sales", False))
     # Old Nginx workers retain keep-alive requests and response streams after reload.
     for _ in range(45):
         command = ["ps", "-C", "nginx", "-o", "args="] if svc == "api-gateway" else [
-            *COMPOSE, "exec", "-T", "erp-item", "ps", "-o", "args"]
+            *COMPOSE, "exec", "-T", ROUTER, "ps", "-o", "args"]
         if "worker process is shutting down" not in run(*command, capture=True):
             break
         time.sleep(1)
@@ -152,7 +189,9 @@ def finish(tx, commit):
         raise RuntimeError("Connections still draining; recheck to finish")
     pin(Path("deployed.env"), IMAGE_KEYS[svc], ref)
     if commit:
-        run("docker", "tag", tx["previous"], f"erp-rollback/{svc}:previous")
+        # A same-digest slot exercise must preserve the previous distinct release.
+        if tx["previous"] != ref:
+            run("docker", "tag", tx["previous"], f"erp-rollback/{svc}:previous")
         run("docker", "tag", ref, f"erp-rollback/{svc}:accepted")
     run(*COMPOSE, "stop", slot_name(svc, idle))
     JOURNAL.unlink()
@@ -200,8 +239,12 @@ def release(service, image, operation, token):
     old = active(service)
     new = "green" if old == "blue" else "blue"
     previous = image_of(slot_name(service, old))
-    probe(service, old, True)
-    tx = dict(service=service, old=old, new=new, image=image, previous=previous, token=token, phase="preparing")
+    # Sales may initially serve only health and an empty OpenAPI document.
+    # Its replacement must implement the business check as soon as the live service does.
+    allow_empty_sales = service == "erp-sales" and sales_has_empty_spec(old)
+    probe(service, old, True, allow_empty_sales)
+    tx = dict(service=service, old=old, new=new, image=image, previous=previous,
+              token=token, phase="preparing", allow_empty_sales=allow_empty_sales)
     write(JOURNAL, json.dumps(tx))
     try:
         pin(PINS, f"BG_{PREFIX[service].upper()}_{old.upper()}", previous)
@@ -210,9 +253,9 @@ def release(service, image, operation, token):
         if image_of(slot_name(service, new)) != image:
             raise RuntimeError("Candidate image mismatch")
         readiness(service, new)
-        probe(service, new, False)
+        probe(service, new, False, allow_empty_sales)
         switch(service, new)
-        probe(service, new, True)
+        probe(service, new, True, allow_empty_sales)
     except BaseException:
         finish(tx, False)
         raise
@@ -226,7 +269,8 @@ def release(service, image, operation, token):
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["init"]:
-        if JOURNAL.exists() or PINS.exists() or HOST_ROUTE.exists() or ITEM_ROUTE.exists():
+        configs = [route(service, "blue")[0] for service in PREFIX]
+        if any(path.exists() for path in [JOURNAL, PINS, *configs]):
             sys.exit("Bootstrap files already exist")
         write(PINS, "")
         for service in PREFIX:

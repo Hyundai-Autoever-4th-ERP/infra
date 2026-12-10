@@ -1,59 +1,154 @@
-# Overlay for a newly provisioned pilot stack. Requires Docker Compose >= 2.24.4.
+# The legacy entries remain available in compose.dev.yaml for initial migration and recovery.
 x-router-image: &router nginx@sha256:839a46320b970364a4b36235bc6460ebd59ef390e04aee23c55ade270301fc5c
-x-gateway-slot: &gateway-slot
+x-legacy: &legacy {profiles: [legacy]}
+x-slot: &slot
+  profiles: [slots]
+  ports: !reset []
+x-gateway: &gateway
+  <<: *slot
   extends: {file: compose.dev.yaml, service: gateway}
   network_mode: service:gateway
-  ports: !reset []
-  profiles: [slots]
-x-item-slot: &item-slot
+x-auth: &auth
+  <<: *slot
+  extends: {file: compose.dev.yaml, service: erp-auth}
+x-item: &item
+  <<: *slot
   extends: {file: compose.dev.yaml, service: erp-item}
-  ports: !reset []
   networks: [item-backend]
-  profiles: [slots]
   environment:
     GATEWAY_PEER: erp-item
     TRUSTED_SERVICE_PEERS: ""
+x-inventory: &inventory
+  <<: *slot
+  extends: {file: compose.dev.yaml, service: erp-inventory}
+  networks: [default, item-clients, notify-in-inventory]
+x-procurement: &procurement
+  <<: *slot
+  extends: {file: compose.dev.yaml, service: erp-procurement}
+  networks: [default, item-clients, notify-in-procurement]
+x-sales: &sales
+  <<: *slot
+  extends: {file: compose.dev.yaml, service: erp-sales}
+  networks: [default, item-clients]
+x-notification: &notification
+  <<: *slot
+  extends: {file: compose.dev.yaml, service: erp-notification}
+  environment:
+    GATEWAY_PEER: gateway
+    TRUSTED_SERVICE_PEERS: erp-procurement,erp-inventory
 services:
-  # Both Gateway JVMs keep the same outbound IP for downstream peer checks.
+  erp-auth: *legacy
+  erp-item: *legacy
+  erp-inventory: *legacy
+  erp-procurement: *legacy
+  erp-sales: *legacy
+  erp-notification: *legacy
+
+  # The Gateway JVMs share this network namespace. Host Nginx selects the active port.
   gateway:
     image: *router
     entrypoint: ["sleep", "infinity"]
     environment: !reset {}
-    networks: [default, item-clients]
+    networks: [default, item-clients, notify-in-gateway]
     ports: !override ["127.0.0.1:8080:8080", "127.0.0.1:18080:18080"]
+
+  # One internal Nginx. Each listener binds the interface reachable by its allowed callers.
+  domain-router:
+    image: *router
+    restart: unless-stopped
+    volumes:
+      - ./blue-green/item-routes:/etc/nginx/conf.d:ro
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+    networks:
+      default:
+        aliases: [domain-ingress, erp-auth, erp-inventory, erp-procurement, erp-sales]
+      item-clients:
+        aliases: [item-ingress, erp-item]
+      item-backend:
+        aliases: [erp-item]
+      notify-in-gateway:
+        aliases: [notify-in-gateway, erp-notification]
+      notify-in-procurement:
+        aliases: [notify-in-procurement, erp-notification]
+      notify-in-inventory:
+        aliases: [notify-in-inventory, erp-notification]
+      # Notification checks the remote peer IP against the publisher identity.
+      # Each ingress uses a different backend link and keeps the original peer's DNS name.
+      notify-out-gateway:
+        aliases: [gateway]
+      notify-out-procurement:
+        aliases: [erp-procurement]
+      notify-out-inventory:
+        aliases: [erp-inventory]
+
   gateway-blue:
-    <<: *gateway-slot
+    <<: *gateway
     image: ${BG_GATEWAY_BLUE:-${GATEWAY_IMAGE}}
     environment: {SERVER_PORT: "8080"}
   gateway-green:
-    <<: *gateway-slot
+    <<: *gateway
     image: ${BG_GATEWAY_GREEN:-${GATEWAY_IMAGE}}
     environment: {SERVER_PORT: "18080"}
-  # Every client on item-clients is already a trusted Item caller.
-  erp-item:
-    image: *router
-    environment: !reset {}
-    ports: !reset []
-    networks:
-      item-clients:
-        aliases: [item-live]
-      item-backend: {}
-    volumes:
-      - ./blue-green/item-routes:/etc/nginx/conf.d:ro
+  auth-blue:
+    <<: *auth
+    image: ${BG_AUTH_BLUE:-${AUTH_IMAGE}}
+  auth-green:
+    <<: *auth
+    image: ${BG_AUTH_GREEN:-${AUTH_IMAGE}}
   item-blue:
-    <<: *item-slot
+    <<: *item
     image: ${BG_ITEM_BLUE:-${ITEM_IMAGE}}
   item-green:
-    <<: *item-slot
+    <<: *item
     image: ${BG_ITEM_GREEN:-${ITEM_IMAGE}}
-  erp-sales:
-    networks: [default, item-clients]
-  erp-procurement:
-    networks: [default, item-clients]
-  erp-inventory:
-    networks: [default, item-clients]
+  inventory-blue:
+    <<: *inventory
+    image: ${BG_INVENTORY_BLUE:-${INVENTORY_IMAGE}}
+  inventory-green:
+    <<: *inventory
+    image: ${BG_INVENTORY_GREEN:-${INVENTORY_IMAGE}}
+  procurement-blue:
+    <<: *procurement
+    image: ${BG_PROCUREMENT_BLUE:-${PROCUREMENT_IMAGE}}
+  procurement-green:
+    <<: *procurement
+    image: ${BG_PROCUREMENT_GREEN:-${PROCUREMENT_IMAGE}}
+  sales-blue:
+    <<: *sales
+    image: ${BG_SALES_BLUE:-${SALES_IMAGE}}
+  sales-green:
+    <<: *sales
+    image: ${BG_SALES_GREEN:-${SALES_IMAGE}}
+  notification-blue:
+    <<: *notification
+    image: ${BG_NOTIFICATION_BLUE:-${NOTIFICATION_IMAGE}}
+    networks:
+      notify-out-gateway:
+        aliases: [notification-blue-from-gateway]
+      notify-out-procurement:
+        aliases: [notification-blue-from-procurement]
+      notify-out-inventory:
+        aliases: [notification-blue-from-inventory]
+  notification-green:
+    <<: *notification
+    image: ${BG_NOTIFICATION_GREEN:-${NOTIFICATION_IMAGE}}
+    networks:
+      notify-out-gateway:
+        aliases: [notification-green-from-gateway]
+      notify-out-procurement:
+        aliases: [notification-green-from-procurement]
+      notify-out-inventory:
+        aliases: [notification-green-from-inventory]
+
 networks:
-  item-clients:
-    internal: true
-  # Item needs outbound access to its database.
+  item-clients: {internal: true}
   item-backend: {}
+  notify-in-gateway: {internal: true}
+  notify-in-procurement: {internal: true}
+  notify-in-inventory: {internal: true}
+  # One outbound route is required for Notification to reach RDS and its mail provider.
+  notify-out-gateway: {}
+  notify-out-procurement: {internal: true}
+  notify-out-inventory: {internal: true}

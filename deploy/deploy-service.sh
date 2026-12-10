@@ -30,14 +30,11 @@ compose() {
         docker compose --env-file .env --env-file deployed.env -f compose.dev.yaml "$@"
     fi
 }
-slot_service=false
-if "$pilot"; then
-    case "$service" in api-gateway|erp-item) slot_service=true ;; esac
-fi
 export "$image_key=$image"
 compose_service=$service
 [ "$service" != api-gateway ] || compose_service=gateway
-old_id=$(compose ps -q "$compose_service")
+old_id=
+if ! "$pilot"; then old_id=$(compose ps -q "$compose_service"); fi
 healthy() {
     for attempt in $(seq 1 45); do
         if curl -fsS --max-time 2 "http://127.0.0.1:$port/actuator/health" 2>/dev/null | grep -Eq '"status"[[:space:]]*:[[:space:]]*"UP"'; then return 0; fi
@@ -118,7 +115,7 @@ if "$pilot" && [ "$operation" = deploy ] && [ -f blue-green/transition.json ]; t
     echo "Reconcile the outstanding blue-green deployment first" >&2
     exit 1
 fi
-if "$slot_service" && [ "$operation" != deploy ]; then
+if "$pilot" && [ "$operation" != deploy ]; then
     python3 ./blue-green.py "$service" "$image" "$operation" "$release"
     exit
 fi
@@ -199,7 +196,7 @@ aws ecr get-login-password --region "${AWS_REGION:?}" > "$DOCKER_CONFIG/password
 docker login --username AWS --password-stdin "$DEV_ECR_REGISTRY" < "$DOCKER_CONFIG/password"
 rm "$DOCKER_CONFIG/password"
 docker pull --quiet "$image"
-if "$slot_service"; then
+if "$pilot"; then
     if [ "$service" = api-gateway ] && [ "$release" = none ]; then
         release=$(tr -d '-' < /proc/sys/kernel/random/uuid)
     fi

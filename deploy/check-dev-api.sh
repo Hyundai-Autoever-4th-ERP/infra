@@ -4,6 +4,13 @@ base=${ERP_SMOKE_BASE:-https://3.35.239.80}
 domain=${1#erp-}
 tmp=$(mktemp)
 auth_header=$(mktemp)
+candidate=
+router=
+if [ "${2:-}" = candidate ]; then
+    candidate=http://${3:?Missing candidate address}
+    router=${4:?Missing router container}
+fi
+
 trap 'rm -f "$tmp" "$auth_header"' EXIT
 
 login() {
@@ -12,8 +19,14 @@ login() {
         echo "Auth login check requires $credentials" >&2
         return 1
     fi
-    code=$(curl -sS --max-time 10 -H 'Content-Type: application/json' \
-        --data-binary "@$credentials" -o "$tmp" -w '%{http_code}' "$base/api/auth/login") || return 1
+    if [ -n "$candidate" ] && [ "$domain" = auth ]; then
+        docker exec -i "$router" curl -fsS --max-time 10 -H 'Content-Type: application/json' \
+            --data-binary @- "$candidate/api/auth/login" < "$credentials" > "$tmp" || return 1
+        code=200
+    else
+        code=$(curl -sS --max-time 10 -H 'Content-Type: application/json' \
+            --data-binary "@$credentials" -o "$tmp" -w '%{http_code}' "$base/api/auth/login") || return 1
+    fi
     [ "$code" = 200 ] || { echo "auth: login returned $code" >&2; return 1; }
     python3 - "$tmp" "$credentials" "${2:-}" > "$auth_header" <<'PYTHON' || return 1
 import json, sys
@@ -52,7 +65,11 @@ check_domain() {
         sales) route=/api/v1/sales-orders; query='?size=10' ;;
         *) echo "Unknown domain: $name" >&2; return 1 ;;
     esac
-    curl -fsS --max-time 10 "$base/docs/$name" > "$tmp" || return 1
+    if [ -n "$candidate" ]; then
+        docker exec "$router" curl -fsS --max-time 10 "$candidate/v3/api-docs" > "$tmp" || return 1
+    else
+        curl -fsS --max-time 10 "$base/docs/$name" > "$tmp" || return 1
+    fi
     result=$(python3 - "$tmp" "$name" "$route" "$method" <<'PY'
 import json
 import sys
@@ -72,7 +89,7 @@ else:
 PY
 ) || return 1
     if [ "$result" = empty ]; then
-        if [ "$domain" = api-gateway ] && [ "$name" != procurement ]; then
+        if [ "$name" = sales ] && { [ "$domain" = api-gateway ] || [ "${ERP_EXPECT_EMPTY_SALES:-false}" = true ]; }; then
             echo "$name: empty OpenAPI document; business API unverified"
             return 0
         fi
@@ -99,7 +116,19 @@ PY
         login || return 1
         set -- --header "@$auth_header"
     fi
-    code=$(curl -sS --max-time 10 "$@" -o "$tmp" -w '%{http_code}' "$base$route$query") || return 1
+    if [ -n "$candidate" ]; then
+        # Pass credentials on stdin so neither the token nor the host file is exposed in container arguments.
+        if [ -f "$header" ] && [ "$name" != procurement ] && [ "$name" != inventory ]; then
+            auth_file=$header
+        else
+            auth_file=$auth_header
+        fi
+        docker exec -i "$router" curl -fsS --max-time 10 --header @- \
+            "$candidate$route$query" < "$auth_file" > "$tmp" || return 1
+        code=200
+    else
+        code=$(curl -sS --max-time 10 "$@" -o "$tmp" -w '%{http_code}' "$base$route$query") || return 1
+    fi
     [ "$code" = 200 ] || { echo "$name: GET $route returned $code" >&2; return 1; }
     python3 - "$tmp" "$name" <<'PY' || return 1
 import json
