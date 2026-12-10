@@ -167,6 +167,8 @@ if [ "$operation" != deploy ]; then
     exit 0
 fi
 if [ "$service" = erp-auth ]; then
+    # Slot deployment uses --no-deps. Bring up the shared store first.
+    compose up -d --wait --wait-timeout 90 redis
     credentials=/opt/erp/smoke-headers/auth-login.json
     if [ ! -r "$credentials" ] || [ ! -s "$credentials" ]; then
         echo "Auth login check requires $credentials (checked before container replacement)" >&2

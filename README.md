@@ -57,6 +57,10 @@ flowchart LR
 - [Gateway 라우팅 설정](api-gateway/src/main/resources/application.yml)
 - [서비스별 네트워크 설정](compose.blue-green.yaml)
 
+### Auth 전용 Redis
+
+개발 서버의 Auth Blue·Green 슬롯은 같은 `redis:6379`에 연결합니다. Redis는 Auth 전용 내부망에서만 접근할 수 있고, 데이터는 전용 볼륨에 보관합니다. 개발 서버의 `/opt/erp/.env`에 `AUTH_REDIS_PASSWORD`를 설정하면 Compose가 두 슬롯에 `SPRING_DATA_REDIS_HOST`, `SPRING_DATA_REDIS_PORT`, `SPRING_DATA_REDIS_PASSWORD`를 전달합니다.
+
 ## CI/CD
 
 여섯 도메인 저장소는 Jenkins 공통 파이프라인을 사용합니다.

@@ -90,7 +90,7 @@ class SlotTest(unittest.TestCase):
             Path(name).touch()
         key = secrets.token_hex(16)
         token = test_header(key)
-        settings = dict(JWT_SECRET=key, GATEWAY_IMAGE=os.environ["BG_TEST_GATEWAY"],
+        settings = dict(JWT_SECRET=key, AUTH_REDIS_PASSWORD=secrets.token_hex(32), GATEWAY_IMAGE=os.environ["BG_TEST_GATEWAY"],
                         ITEM_IMAGE=os.environ["BG_TEST_ITEM"], COMPOSE_PROJECT_NAME="erp-bg-" + secrets.token_hex(4))
         for domain in ["AUTH", "ITEM", "SALES", "INVENTORY", "PROCUREMENT", "NOTIFICATION"]:
             settings[domain + "_DB_URL"] = "jdbc:postgresql://db:5432/item"
