@@ -1,0 +1,59 @@
+# Overlay for a newly provisioned pilot stack. Requires Docker Compose >= 2.24.4.
+x-router-image: &router nginx@sha256:839a46320b970364a4b36235bc6460ebd59ef390e04aee23c55ade270301fc5c
+x-gateway-slot: &gateway-slot
+  extends: {file: compose.dev.yaml, service: gateway}
+  network_mode: service:gateway
+  ports: !reset []
+  profiles: [slots]
+x-item-slot: &item-slot
+  extends: {file: compose.dev.yaml, service: erp-item}
+  ports: !reset []
+  networks: [item-backend]
+  profiles: [slots]
+  environment:
+    GATEWAY_PEER: erp-item
+    TRUSTED_SERVICE_PEERS: ""
+services:
+  # Both Gateway JVMs keep the same outbound IP for downstream peer checks.
+  gateway:
+    image: *router
+    entrypoint: ["sleep", "infinity"]
+    environment: !reset {}
+    networks: [default, item-clients]
+    ports: !override ["127.0.0.1:8080:8080", "127.0.0.1:18080:18080"]
+  gateway-blue:
+    <<: *gateway-slot
+    image: ${BG_GATEWAY_BLUE:-${GATEWAY_IMAGE}}
+    environment: {SERVER_PORT: "8080"}
+  gateway-green:
+    <<: *gateway-slot
+    image: ${BG_GATEWAY_GREEN:-${GATEWAY_IMAGE}}
+    environment: {SERVER_PORT: "18080"}
+  # Every client on item-clients is already a trusted Item caller.
+  erp-item:
+    image: *router
+    environment: !reset {}
+    ports: !reset []
+    networks:
+      item-clients:
+        aliases: [item-live]
+      item-backend: {}
+    volumes:
+      - ./blue-green/item-routes:/etc/nginx/conf.d:ro
+  item-blue:
+    <<: *item-slot
+    image: ${BG_ITEM_BLUE:-${ITEM_IMAGE}}
+  item-green:
+    <<: *item-slot
+    image: ${BG_ITEM_GREEN:-${ITEM_IMAGE}}
+  erp-sales:
+    networks: [default, item-clients]
+  erp-procurement:
+    networks: [default, item-clients]
+  erp-inventory:
+    networks: [default, item-clients]
+networks:
+  item-clients:
+    internal: true
+  # Item needs outbound access to its database.
+  item-backend: {}

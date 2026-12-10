@@ -1,0 +1,218 @@
+"""Run the production slot switch with real Nginx, Gateway and Item on isolated Docker networks.
+
+BG_TEST_GATEWAY and BG_TEST_ITEM must be locally available images of the two applications.
+"""
+import base64
+import concurrent.futures
+import hashlib
+import hmac
+import importlib.util
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+import urllib.request
+from pathlib import Path
+from unittest.mock import patch
+
+REPO = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("bluegreen", REPO / "deploy/blue-green.py")
+bg = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(bg)
+NGINX = "nginx@sha256:839a46320b970364a4b36235bc6460ebd59ef390e04aee23c55ade270301fc5c"
+
+
+def test_header(key):
+    def encode(data):
+        return base64.urlsafe_b64encode(data).rstrip(b"=")
+    payload = dict(sub="pilot-test", role="HQ_STAFF", tokenType="ACCESS", exp=int(time.time()) + 600)
+    message = b".".join(encode(json.dumps(v).encode()) for v in (dict(alg="HS256"), payload))
+    return "Bearer " + (message + b"." + encode(hmac.digest(key.encode(), message, hashlib.sha256))).decode()
+
+
+class RecoveryTest(unittest.TestCase):
+    def test_interruption_and_stale_receipts(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(bg, "JOURNAL", Path(root) / "transition"):
+            tx = dict(service="api-gateway", image="registry/app@sha256:example", token="current",
+                      new="green", old="blue", phase="preparing")
+            with patch.object(bg, "finish") as finish, patch.object(bg, "probe") as probe:
+                for phase, accept in [("preparing", False), ("restoring", False), ("accepting", True)]:
+                    tx["phase"] = phase
+                    bg.write(bg.JOURNAL, json.dumps(tx))
+                    bg.release("api-gateway", "", "pending", "")
+                    finish.assert_called_with(tx, accept)
+                tx["phase"] = "pending"
+                bg.write(bg.JOURNAL, json.dumps(tx))
+                with self.assertRaisesRegex(RuntimeError, "Stale"):
+                    bg.release("api-gateway", tx["image"], "rollback", "previous")
+                with self.assertRaisesRegex(RuntimeError, "Another service"):
+                    bg.release("erp-item", "", "pending", "")
+                probe.side_effect = RuntimeError("unhealthy")
+                bg.release("api-gateway", "", "pending", "")
+                finish.assert_called_with(tx, False)
+
+    def test_capacity_rejection_never_starts_a_slot(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(bg, "JOURNAL", Path(root) / "transition"), \
+                patch.object(bg, "check_capacity", side_effect=RuntimeError("memory")), patch.object(bg, "run") as run:
+            with self.assertRaisesRegex(RuntimeError, "memory"):
+                bg.release("erp-item", "candidate", "deploy", "next")
+            run.assert_not_called()
+
+
+@unittest.skipUnless(os.getenv("BG_TEST_GATEWAY") and os.getenv("BG_TEST_ITEM"), "requires local application images")
+class SlotTest(unittest.TestCase):
+    def test_cutover(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        previous = os.getcwd()
+        os.chdir(tmp.name)
+        self.addCleanup(os.chdir, previous)
+        for name in ["compose.dev.yaml", "compose.blue-green.yaml"]:
+            shutil.copy(REPO / name, name)
+        for name in ["deployed.env", "blue-green/slots.env"]:
+            Path(name).parent.mkdir(exist_ok=True)
+            Path(name).touch()
+        key = secrets.token_hex(16)
+        token = test_header(key)
+        settings = dict(JWT_SECRET=key, GATEWAY_IMAGE=os.environ["BG_TEST_GATEWAY"],
+                        ITEM_IMAGE=os.environ["BG_TEST_ITEM"], COMPOSE_PROJECT_NAME="erp-bg-" + secrets.token_hex(4))
+        for domain in ["AUTH", "ITEM", "SALES", "INVENTORY", "PROCUREMENT", "NOTIFICATION"]:
+            settings[domain + "_DB_URL"] = "jdbc:postgresql://db:5432/item"
+            settings[domain + "_DB_PASSWORD"] = "local-test"
+        Path(".env").write_text("".join(f"{k}={v}\n" for k, v in settings.items()))
+        Path("edge").mkdir()
+        host_route = Path("edge/active.inc")
+        Path("edge/default.conf").write_text(
+            "server { listen 38080; location / { include /etc/nginx/conf.d/active.inc; } }\n")
+        Path("fixture.yaml").write_text(f"""
+services:
+  gateway:
+    ports: !override ["127.0.0.1::38080"]
+  edge:
+    image: {NGINX}
+    network_mode: service:gateway
+    volumes: ["./edge:/etc/nginx/conf.d:ro"]
+  db:
+    image: postgres:17
+    environment: {{POSTGRES_USER: item_app, POSTGRES_PASSWORD: local-test, POSTGRES_DB: item}}
+    networks: [item-backend]
+    healthcheck: {{test: ["CMD-SHELL","pg_isready -U item_app"], interval: 1s, timeout: 3s, retries: 30}}
+  erp-sales:
+    image: {NGINX}
+    entrypoint: [sleep, infinity]
+    ports: !reset []
+""")
+        compose = bg.COMPOSE + ["-f", "fixture.yaml"]
+        runner = bg.run
+        with patch.object(bg, "COMPOSE", compose), patch.object(bg, "HOST_ROUTE", host_route):
+            def call(*args, **kwargs):
+                if args[:2] == ("nginx", "-t"):
+                    args = [*compose, "exec", "-T", "edge", "nginx", "-t"]
+                elif args[:3] == ("systemctl", "reload", "nginx"):
+                    args = [*compose, "exec", "-T", "edge", "nginx", "-s", "reload"]
+                elif args[:2] == ("ps", "-C"):
+                    args = [*compose, "exec", "-T", "edge", "ps", "-o", "args"]
+                elif args[:2] == ("docker", "tag"):
+                    tag = settings["COMPOSE_PROJECT_NAME"] + "/" + args[-1]
+                    args = [*args[:-1], tag]
+                    self.addCleanup(subprocess.run, ["docker", "image", "rm", tag], capture_output=True)
+                return runner(*args, **kwargs)
+
+            for svc in bg.PREFIX:
+                bg.write(*bg.route(svc, "blue"))
+            self.addCleanup(subprocess.run, [*compose, "--profile", "slots", "down", "-v"], check=True)
+            call(*compose, "up", "-d", "--wait", "db", "gateway", "edge", "erp-item", "erp-sales")
+            call(*compose, "up", "-d", "gateway-blue", "item-blue")
+            addr = call(*compose, "port", "gateway", "38080", capture=True)
+            # Keep a caller in the Sales network namespace throughout the switches.
+            sales = bg.container("erp-sales")
+            lookup = subprocess.run(["docker", "run", "--rm", "--network",
+                                     settings["COMPOSE_PROJECT_NAME"] + "_default", "--entrypoint", "getent",
+                                     NGINX, "hosts", "erp-item"], capture_output=True)
+            self.assertEqual(lookup.returncode, 2, lookup.stderr)
+            def direct(target="erp-item", source=sales):
+                data = subprocess.check_output(
+                    ["docker", "exec", "-i", source, "curl", "-fsS", "--max-time", "5", "-H", "@-",
+                     "http://" + target + ":8082/api/v1/items?size=1"],
+                    input="Authorization: " + token + "\n", text=True)
+                self.assertIsInstance(json.loads(data)["data"]["content"], list)
+            def external():
+                req = urllib.request.Request("http://" + addr + "/api/v1/items?size=1",
+                                             headers={"Authorization": token})
+                with urllib.request.urlopen(req, timeout=6) as response:
+                    self.assertIsInstance(json.load(response)["data"]["content"], list)
+                    return response.headers["X-ERP-Gateway-Slot"], response.headers["X-ERP-Item-Slot"]
+
+            with patch.object(bg, "run", side_effect=call), patch.object(bg, "check_capacity"):
+                for svc in bg.PREFIX:
+                    self.wait_until(lambda s=svc: call(*compose, "exec", "-T", "gateway" if s == "api-gateway" else "erp-item",
+                        "curl", "-fsS", "http://127.0.0.1:8080/actuator/health" if s == "api-gateway" else
+                        "http://item-blue:8082/actuator/health", capture=True))
+                self.wait_until(external)
+                self.assertEqual(external(), ("blue", "blue"))
+                direct()
+                stop = threading.Event()
+                def traffic(fn):
+                    count = 0
+                    while not stop.is_set():
+                        fn()
+                        count += 1
+                        time.sleep(.05)
+                    return count
+                def probe(svc, slot, public):
+                    if public:
+                        self.wait_until(lambda: self.assertEqual(external()[0 if svc == "api-gateway" else 1], slot))
+                        direct()
+                    elif svc == "erp-item":
+                        direct("item-" + slot, bg.container("erp-item"))
+                    else:
+                        call(*compose, "exec", "-T", "gateway", "curl", "-fsS",
+                             f"http://127.0.0.1:{bg.PORTS[slot]}/actuator/health", capture=True)
+                original_ready = bg.readiness
+                def ready(svc, slot):
+                    if svc == "api-gateway":
+                        self.wait_until(lambda: probe(svc, slot, False))
+                    else:
+                        original_ready(svc, slot)
+                with concurrent.futures.ThreadPoolExecutor(2) as pool:
+                    futures = [pool.submit(traffic, fn) for fn in (external, direct)]
+                    try:
+                        with patch.object(bg, "probe", side_effect=probe), patch.object(bg, "readiness", side_effect=ready):
+                            for svc, keyname in (("api-gateway","GATEWAY_IMAGE"), ("erp-item","ITEM_IMAGE")):
+                                image = settings[keyname]
+                                bg.release(svc, image, "deploy", "pilot")
+                                if svc == "api-gateway":
+                                    self.assertEqual(external(), ("green","blue"))
+                                    bg.release(svc, image, "rollback", "pilot")
+                                    self.assertEqual(external(), ("blue","blue"))
+                            self.assertEqual(external(), ("blue","green"))
+                            # Reject the next Item candidate after switching and restore green.
+                            def reject(svc, slot, public):
+                                probe(svc, slot, public)
+                                if public and slot == "blue":
+                                    raise RuntimeError("failed acceptance")
+                            with patch.object(bg, "probe", side_effect=reject):
+                                with self.assertRaisesRegex(RuntimeError, "failed acceptance"):
+                                    bg.release("erp-item", settings["ITEM_IMAGE"], "deploy", "again")
+                            self.assertEqual(external(), ("blue","green"))
+                    finally:
+                        stop.set()
+                    print("Continuous successful requests (Gateway, Sales):", [f.result() for f in futures])
+
+    @staticmethod
+    def wait_until(fn):
+        for _ in range(60):
+            try:
+                return fn()
+            except (subprocess.CalledProcessError, OSError, AssertionError):
+                time.sleep(1)
+        return fn()
+
+
+if __name__ == "__main__":
+    unittest.main()

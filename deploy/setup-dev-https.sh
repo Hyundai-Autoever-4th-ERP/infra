@@ -59,6 +59,9 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 EOF
+if [ -f /opt/erp/blue-green/enabled ]; then
+    sed -i 's#proxy_pass http://127.0.0.1:8080;#include /etc/nginx/erp-gateway-route.inc;#' /etc/nginx/conf.d/erp-https.conf
+fi
 nginx -t
 systemctl reload nginx
 systemctl daemon-reload

@@ -210,3 +210,27 @@ Item #22·Notification #16 적용 후 내부 백엔드는 원본 Bearer 토큰�
 - 내부 알림 발신: `POST http://erp-notification:8086/internal/notifications/events`. 직접 발신 시 서비스 토큰의 사번(sub)은 호출 서비스의 등록 이름과 일치해야 하고, 발신 역할과 허용 목록도 확인한다. 내부 Gateway 경로도 지원하며 개발 HTTPS 프록시는 이벤트 경로를 공개하지 않는다.
 
 구버전 JWT 검증 이미지를 롤백으로 사용하는 동안에는 해당 서비스의 기존 환경 설정을 유지한다.
+
+### 개발 Gateway·Item 블루·그린 파일럿
+
+기본 Compose와 기존 EC2는 기존 배포 경로를 사용한다. 파일럿은 `compose.dev.yaml`과 `compose.blue-green.yaml`을 함께 사용한다. 최초 도입은 병렬로 준비한 호스트에서 검증한 뒤 외부 진입점을 전환하거나, 합의된 점검 시간에 기존 스택을 이관한다. 기존 호스트에서 overlay를 바로 `up`하면 Gateway와 Item의 컨테이너가 재생성된다.
+
+- Gateway 슬롯 두 개는 `gateway` 컨테이너의 네트워크를 공유한다. 호스트 Nginx는 루프백 8080 또는 18080으로 요청을 보내고, 도메인 서비스는 두 슬롯의 발신자를 기존과 같은 Gateway로 인식한다.
+- 내부 Nginx는 `erp-item:8082`를 유지한다. Gateway·Sales·Procurement·Inventory만 연결된 `item-clients` 네트워크에서 요청을 받고 별도 백엔드 네트워크의 활성 Item으로 전달한다. Item은 프록시를 신뢰하므로 다른 서비스나 호스트에 이 프록시를 공개하면 안 된다. Item DB에는 동시에 접속하는 두 앱 버전 모두와 호환되는 변경을 먼저 적용한다.
+
+**초기 구성** (새 파일럿 호스트, Compose 2.24.4 이상)
+
+1. 배포 릴리스의 두 Compose 파일, `deploy/blue-green.py`, `deploy/deploy-service.sh`, `deploy/check-dev-api.sh`, `deploy/observe-dev.sh`를 기존 운영 경로인 `/opt/erp`에 설치한다. 기존 방식으로 환경 파일, ECR digest, TLS와 스모크 계정을 준비한다.
+2. `cd /opt/erp && python3 blue-green.py init`으로 Blue 라우팅 파일을 만든다. 각 앱의 콜드 스타트 최대 메모리와 기존 요청 부하의 여유를 측정해 합산한 MiB를 `blue-green/api-gateway.min-available-mib`와 `blue-green/erp-item.min-available-mib`에 각각 기록한다. RDS에는 배포 중 두 커넥션 풀을 수용할 여유가 있어야 한다.
+3. `docker compose --env-file .env --env-file deployed.env --env-file blue-green/slots.env -f compose.dev.yaml -f compose.blue-green.yaml up -d gateway erp-item gateway-blue item-blue erp-auth erp-sales erp-inventory erp-procurement erp-notification`으로 기준 릴리스를 시작한다.
+4. 호스트 Nginx의 ERP HTTPS location에서 기존 `proxy_pass` 한 줄을 `include /etc/nginx/erp-gateway-route.inc;`로 교체하고 `nginx -t && systemctl reload nginx`를 실행한다. 외부 스모크와 허용된 내부 호출을 확인한 후 `touch blue-green/enabled`로 Jenkins 배포를 연결한다. HTTPS 설정 재설치 시 `deploy/setup-dev-https.sh`가 이 표시를 유지한다.
+
+**배포와 복구**
+
+Jenkins는 기존 Job과 SSM 문서를 사용한다. 호스트 배포 락 아래 후보 직접 검사, Nginx 전환, 공개 HTTPS 검사, Item의 Sales 네트워크 직접 호출을 순서대로 수행한다. Gateway는 기존 Swagger 검사 결과까지 기다린다. 이전 Nginx worker가 요청을 마친 후 이전 슬롯을 중지한다. 메모리 예산이 부족하거나 이전 전환이 남아 있으면 새 슬롯을 시작하지 않는다.
+
+Jenkins 중단 시 Gateway는 기존 `RECHECK_GATEWAY`로 재개한다. Item은 기존 SSM 문서 `ERP-DeployServiceDev`의 `service=erp-item,operation=pending`에 형식에 맞는 digest를 전달한다(복구 대상은 호스트 기록에서 읽는다). 준비·전환 중 중단은 이전 슬롯으로 복원하고, 검증 완료 후 정리 중 중단은 정리를 재개한다. 검증 도중 공유 DB에 기록된 데이터는 트래픽 복귀 후에도 남는다.
+
+**격리 검증**
+
+`python3 -B ci/test-blue-green.py RecoveryTest`로 중단 복구와 메모리 차단을 확인한다. Gateway·Item 로컬 이미지를 준비한 뒤 `BG_TEST_GATEWAY=<gateway 이미지> BG_TEST_ITEM=<item 이미지> python3 -B ci/test-blue-green.py`를 실행하면 별도 Compose 프로젝트와 PostgreSQL에서 전환과 롤백 중 외부 경로 및 Sales 호출을 반복 검증한다.

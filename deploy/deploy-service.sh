@@ -20,7 +20,20 @@ printf '%s\n' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'
 . ./registry.env
 image="${DEV_ECR_REGISTRY:?}/$service@$digest"
 touch deployed.env
-compose() { docker compose --env-file .env --env-file deployed.env -f compose.dev.yaml "$@"; }
+pilot=false
+if [ -f blue-green/enabled ]; then pilot=true; fi
+compose() {
+    if "$pilot"; then
+        docker compose --env-file .env --env-file deployed.env --env-file blue-green/slots.env \
+            -f compose.dev.yaml -f compose.blue-green.yaml "$@"
+    else
+        docker compose --env-file .env --env-file deployed.env -f compose.dev.yaml "$@"
+    fi
+}
+slot_service=false
+if "$pilot"; then
+    case "$service" in api-gateway|erp-item) slot_service=true ;; esac
+fi
 export "$image_key=$image"
 compose_service=$service
 [ "$service" != api-gateway ] || compose_service=gateway
@@ -101,6 +114,14 @@ restore_gateway() {
 }
 gateway_checks() { healthy && ./check-dev-api.sh api-gateway; }
 
+if "$pilot" && [ "$operation" = deploy ] && [ -f blue-green/transition.json ]; then
+    echo "Reconcile the outstanding blue-green deployment first" >&2
+    exit 1
+fi
+if "$slot_service" && [ "$operation" != deploy ]; then
+    python3 ./blue-green.py "$service" "$image" "$operation" "$release"
+    exit
+fi
 if [ "$operation" != deploy ]; then
     test "$service" = api-gateway
     if [ ! -s "$receipt" ]; then
@@ -178,6 +199,13 @@ aws ecr get-login-password --region "${AWS_REGION:?}" > "$DOCKER_CONFIG/password
 docker login --username AWS --password-stdin "$DEV_ECR_REGISTRY" < "$DOCKER_CONFIG/password"
 rm "$DOCKER_CONFIG/password"
 docker pull --quiet "$image"
+if "$slot_service"; then
+    if [ "$service" = api-gateway ] && [ "$release" = none ]; then
+        release=$(tr -d '-' < /proc/sys/kernel/random/uuid)
+    fi
+    python3 ./blue-green.py "$service" "$image" "$operation" "$release"
+    exit
+fi
 if [ "$service" = api-gateway ]; then
     if [ -s "$receipt" ]; then
         load_release
