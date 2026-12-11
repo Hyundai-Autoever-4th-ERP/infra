@@ -26,7 +26,13 @@ pipeline {
                     env.LOCAL_IMAGE = "erp-gateway:ci-${env.GIT_COMMIT}-${env.BUILD_NUMBER}"
                 }
                 sh 'docker compose config --quiet'
-                sh 'python3 -B ci/test-gateway-recovery.py && python3 -B ci/test-blue-green.py RecoveryTest'
+                sh '''
+                    tar -cf - ci deploy | docker run --rm -i -w /workspace python:3.13-alpine sh -ec '
+                        tar -xf -
+                        python -B ci/test-gateway-recovery.py
+                        python -B ci/test-blue-green.py RecoveryTest
+                    '
+                '''
                 sh 'docker build -f api-gateway/Dockerfile -t "$LOCAL_IMAGE" .'
             }
         }
