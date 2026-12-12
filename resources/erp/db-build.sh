@@ -12,6 +12,7 @@ db=$network-db
 builder=$network-build
 cleanup() {
     docker rm -fv "$network-app" "$builder" "$db" >/dev/null 2>&1 || true
+    if [ "$domain" = auth ]; then docker rm -fv "$network-redis" >/dev/null 2>&1 || true; fi
     docker network rm "$network" >/dev/null 2>&1 || true
     rm -rf "$tmp"
 }
@@ -51,6 +52,18 @@ case "$domain" in
         ;;
     *) unset JWT_SECRET ;;
 esac
+# The auth tests and the restarted application share this build's private Redis.
+touch "$tmp/service.env"
+if [ "$domain" = auth ]; then
+    docker run -d --name "$network-redis" --network "$network" --network-alias redis redis:7 >/dev/null
+    ready=false
+    for attempt in $(seq 1 60); do
+        if [ "$(docker exec "$network-redis" redis-cli ping 2>/dev/null)" = PONG ]; then ready=true; break; fi
+        sleep 1
+    done
+    [ "$ready" = true ] || { echo 'Redis startup timed out' >&2; exit 1; }
+    printf '%s\n' SPRING_DATA_REDIS_HOST=redis SPRING_DATA_REDIS_PORT=6379 > "$tmp/service.env"
+fi
 git archive HEAD > "$tmp/source.tar"
 # Only the two long-lived branches retain Gradle downloads across builds.
 set --
@@ -60,7 +73,7 @@ case "${BRANCH_NAME:-}" in
             -e GRADLE_USER_HOME=/gradle-cache
         ;;
 esac
-docker create "$@" --name "$builder" -e JWT_SECRET --network "$network" -w /workspace \
+docker create "$@" --name "$builder" -e JWT_SECRET --env-file "$tmp/service.env" --network "$network" -w /workspace \
     -e SPRING_DATASOURCE_URL="jdbc:postgresql://db:5432/$database" \
     -e SPRING_DATASOURCE_USERNAME="$user" -e SPRING_DATASOURCE_PASSWORD="$password" \
     eclipse-temurin:25-jdk ./gradlew --no-daemon --max-workers=1 clean build >/dev/null
@@ -82,7 +95,7 @@ for jar in "$tmp"/libs/*.jar; do
     test -f "$jar" && test -z "${bootjar:-}"
     bootjar=$jar
 done
-docker create --name "$app" -e JWT_SECRET --network "$network" \
+docker create --name "$app" -e JWT_SECRET --env-file "$tmp/service.env" --network "$network" \
     -e SERVER_PORT=8080 -e SPRING_DATASOURCE_URL="jdbc:postgresql://db:5432/$restart_db" \
     -e SPRING_DATASOURCE_USERNAME="$user" -e SPRING_DATASOURCE_PASSWORD="$password" \
     eclipse-temurin:25-jdk java -jar /app.jar >/dev/null
