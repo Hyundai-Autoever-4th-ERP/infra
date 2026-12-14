@@ -28,6 +28,7 @@ pipeline {
                 sh 'docker compose config --quiet'
                 sh '''
                     sh ci/test-domain-recovery.sh
+                    sh ci/test-ssm-deployment-history.sh
                     tar -cf - ci deploy | docker run --rm -i -w /workspace python:3.13-alpine sh -ec '
                         apk add --no-cache curl
                         tar -xf -
