@@ -29,6 +29,7 @@ pipeline {
                 sh '''
                     sh ci/test-domain-recovery.sh
                     tar -cf - ci deploy | docker run --rm -i -w /workspace python:3.13-alpine sh -ec '
+                        apk add --no-cache curl
                         tar -xf -
                         python -B ci/test-gateway-recovery.py
                         python -B ci/test-gateway-sales-smoke.py
