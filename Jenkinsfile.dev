@@ -7,6 +7,7 @@ pipeline {
     }
     parameters {
         booleanParam(name: 'RECHECK_GATEWAY', defaultValue: false, description: '현재 검증 대기 중인 Gateway만 재검사')
+        booleanParam(name: 'RECOVER_DOMAIN', defaultValue: false, description: '선택한 도메인의 중단된 배포 복구 (REVISION 불필요)')
         choice(name: 'SERVICE', choices: ['api-gateway', 'erp-auth', 'erp-item', 'erp-inventory', 'erp-procurement', 'erp-sales', 'erp-notification'], description: '개발 EC2에 배포할 서비스')
         string(name: 'REVISION', defaultValue: '', description: '도메인 develop에 머지된 전체 커밋 SHA. Gateway는 infra main 또는 develop.')
     }
@@ -16,6 +17,14 @@ pipeline {
                 deleteDir()
                 checkout scm
                 script {
+                    if (params.RECOVER_DOMAIN) {
+                        if (params.RECHECK_GATEWAY || params.SERVICE == 'api-gateway') {
+                            error('도메인 복구는 도메인 서비스 하나만 선택하세요.')
+                        }
+                        currentBuild.description = "${params.SERVICE} 중단 배포 복구"
+                        dir('source') { sh 'ERP_SERVICE="$SERVICE" sh ../resources/erp/deploy-dev.sh pending' }
+                        return
+                    }
                     if (params.RECHECK_GATEWAY) {
                         if (params.SERVICE != 'api-gateway') { error('Gateway만 재검사할 수 있습니다.') }
                         dir('source') { sh 'ERP_SERVICE=api-gateway sh ../resources/erp/deploy-dev.sh pending' }
@@ -36,7 +45,7 @@ pipeline {
             }
         }
         stage('Test, publish and deploy') {
-            when { expression { !params.RECHECK_GATEWAY } }
+            when { expression { !params.RECHECK_GATEWAY && !params.RECOVER_DOMAIN } }
             steps {
                 dir('source') {
                     sh '''

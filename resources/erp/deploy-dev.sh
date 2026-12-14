@@ -14,7 +14,6 @@ operation=${1:-deploy}
 parameters="service=$ERP_SERVICE"
 case "$operation" in
 pending)
-    test "$ERP_SERVICE" = api-gateway
     digest=sha256:$(printf '%064d' 0)
     release=none
     ;;
@@ -49,7 +48,7 @@ deploy)
 *) exit 2 ;;
 esac
 parameters="$parameters,digest=$digest"
-if [ "$ERP_SERVICE" = api-gateway ]; then
+if [ "$operation" = pending ] || [ "$ERP_SERVICE" = api-gateway ]; then
     parameters="$parameters,operation=$operation,release=$release"
 fi
 id=$(aws_cli ssm send-command --region "$AWS_REGION" --instance-ids "$DEV_INSTANCE_ID" --document-name ERP-DeployServiceDev --parameters "$parameters" --query 'Command.CommandId' --output text)
@@ -59,7 +58,7 @@ for attempt in $(seq 1 90); do
         Success)
             output=$(aws_cli ssm list-command-invocations --region "$AWS_REGION" --command-id "$id" --details --query 'CommandInvocations[0].CommandPlugins[0].Output' --output text)
             printf '%s\n' "$output"
-            if [ "$operation" = pending ]; then
+            if [ "$operation" = pending ] && [ "$ERP_SERVICE" = api-gateway ]; then
                 if printf '%s\n' "$output" | grep -Fxq 'No pending release'; then
                     rm -f ../.gateway-receipt
                 else
