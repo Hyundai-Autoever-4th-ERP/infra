@@ -77,15 +77,29 @@ case "${BRANCH_NAME:-}" in
             -e GRADLE_USER_HOME=/gradle-cache
         ;;
 esac
+# Limit the separate test worker without changing the deployed application's JVM.
+cat > "$tmp/ci.init.gradle" <<'GRADLE'
+allprojects {
+    tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
+        minHeapSize = '64m'
+        maxHeapSize = '256m'
+        maxParallelForks = 1
+        jvmArgs '-XX:+UseSerialGC'
+    }
+}
+GRADLE
 docker create "$@" --name "$builder" -e JWT_SECRET --env-file "$tmp/service.env" --network "$network" -w /workspace \
     -e SPRING_DATASOURCE_URL="jdbc:postgresql://db:5432/$database" \
     -e SPRING_DATASOURCE_USERNAME="$user" -e SPRING_DATASOURCE_PASSWORD="$password" \
     -e SQL_UPGRADE_BASE eclipse-temurin:25-jdk sh -ec '
+        set -- --no-daemon --max-workers=1 --init-script /tmp/ci.init.gradle \
+            "-Dorg.gradle.jvmargs=-Xms64m -Xmx320m -XX:MaxMetaspaceSize=256m -XX:+UseSerialGC"
         if [ -n "${SQL_UPGRADE_BASE:-}" ]; then
-            (cd previous && ./gradlew --no-daemon --max-workers=1 bootJar)
+            (cd previous && ./gradlew "$@" bootJar)
         fi
-        exec ./gradlew --no-daemon --max-workers=1 clean build
+        exec ./gradlew "$@" clean build
     ' >/dev/null
+docker cp "$tmp/ci.init.gradle" "$builder:/tmp/ci.init.gradle"
 if [ -f "$tmp/previous.tar" ]; then
     docker cp - "$builder:/workspace" < "$tmp/previous.tar"
 fi
