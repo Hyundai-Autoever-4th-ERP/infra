@@ -81,6 +81,8 @@ Duck DNS의 A 레코드는 각 EC2의 고정 IP를 가리킵니다. 도메인 �
 
 도메인 `main` 자동 배포는 SSM 명령을 제출할 때 빌드 번호, 명령 ID, 이미지 digest를 커밋별로 기록합니다. 상태 조회가 끊기거나 대기가 끝나면 이력은 `unconfirmed`로 남습니다. 같은 커밋을 다시 빌드하면 기존 명령의 결과부터 조회하며, `REDEPLOY_DEV`를 켜도 이 단계에서는 새 명령을 보내지 않습니다. 기존 명령이 실패로 확정된 후 새 배포가 필요하면 다음 빌드에서 `REDEPLOY_DEV`를 선택합니다. 제출 응답 자체를 잃어 ID가 `-`이면 자동 재전송은 중지됩니다. 이때는 SSM 실행 기록에서 대상 인스턴스·서비스·digest·제출 시각을 대조해 원래 명령을 확인해야 합니다.
 
+슬롯 전환 직후 공개 경로에서 502·503·504가 발생하면 최초 호출을 포함해 최대 15회 확인합니다. 새 슬롯 검증이 계속 실패하면 이전 슬롯으로 복원하고 다시 검사합니다. [Jenkins 메시지별 복구와 재시도](https://github.com/Hyundai-Autoever-4th-ERP/infra/wiki/jenkins-deployment-recovery)
+
 - [Jenkins 공통 파이프라인](vars/erpService.groovy)
 - [SSM 배포 요청](resources/erp/deploy-dev.sh)
 - [EC2 배포 스크립트](deploy/deploy-service.sh)
