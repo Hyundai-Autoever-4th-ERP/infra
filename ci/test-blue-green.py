@@ -59,6 +59,28 @@ class RecoveryTest(unittest.TestCase):
                 bg.release("api-gateway", "", "pending", "")
                 finish.assert_called_with(tx, False)
 
+    def test_item_recovery_unblocks_notification(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            with patch.object(bg, "JOURNAL", root / "transition"), patch.object(bg, "PINS", root / "pins"), \
+                    patch.object(bg, "check_capacity"), patch.object(bg, "run", return_value=""), \
+                    patch.object(bg, "image_of", side_effect=lambda name: "old" if "blue" in name else "new"), \
+                    patch.object(bg, "active", return_value="blue"), patch.object(bg, "switch") as switch, \
+                    patch.object(bg, "probe"), patch.object(bg, "readiness"), patch.object(bg, "pin"):
+                for phase in ("preparing", "restoring", "accepting"):
+                    tx = dict(service="erp-item", old="blue", new="green", image="new", previous="old",
+                              phase=phase, token="none")
+                    bg.write(bg.JOURNAL, json.dumps(tx))
+                    with self.assertRaisesRegex(RuntimeError, "Another service"):
+                        bg.release("erp-notification", "", "pending", "none")
+                    self.assertEqual(json.loads(bg.JOURNAL.read_text()), tx)
+                    bg.release("erp-item", "", "pending", "none")
+                    switch.assert_called_with("erp-item", "green" if phase == "accepting" else "blue")
+                    self.assertFalse(bg.JOURNAL.exists())
+                    bg.release("erp-notification", "new", "deploy", "none")
+                    switch.assert_called_with("erp-notification", "green")
+                    self.assertFalse(bg.JOURNAL.exists())
+
     def test_sales_acceptance_follows_live_api_contract(self):
         for paths, expected in (({}, True), ({"/api/v1/sales-orders": {"get": {}}}, False)):
             with self.subTest(paths=paths), patch.object(bg, "run", return_value=json.dumps(

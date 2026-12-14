@@ -75,7 +75,7 @@ Duck DNS의 A 레코드는 각 EC2의 고정 IP를 가리킵니다. 도메인 �
 | 배포 검증 | 후보 슬롯에서 기동과 API를 확인한 뒤 전환하고, 공개 HTTPS 경로에서 슬롯과 응답을 다시 확인 |
 | 배포 확정 | 기존 Nginx 연결 처리가 끝나면 배포 이미지 digest를 기록하고 이전 슬롯을 중지. Gateway는 Jenkins에서 Swagger 실행까지 확인 |
 
-`main` 빌드가 성공하고 배포 대상이 설정되어 있으면 해당 서비스의 후보 슬롯으로 자동 배포합니다. 특정 버전을 검증할 때는 Jenkins의 `erp-dev-release`에서 해당 서비스의 `develop`에 병합된 커밋을 지정할 수 있습니다. 개발 서버에서는 한 번에 한 서비스만 전환합니다. 배포 중단 시 재개 방법과 Sales 업무 API 검증 범위는 [배포 판정과 복구 Wiki](https://github.com/Hyundai-Autoever-4th-ERP/infra/wiki/service-rollback)에서 확인할 수 있습니다.
+`main` 빌드가 성공하고 배포 대상이 설정되어 있으면 해당 서비스의 후보 슬롯으로 자동 배포합니다. 특정 버전을 검증할 때는 Jenkins의 `erp-dev-release`에서 해당 서비스의 `develop`에 병합된 커밋을 지정할 수 있습니다. 개발 서버에서는 한 번에 한 서비스만 전환합니다. 도메인 배포가 중단되면 `erp-dev-release`에서 중단된 `SERVICE`를 선택하고 `RECOVER_DOMAIN`을 켠 뒤 `REVISION`을 비워 실행합니다. 전환을 확정하던 중이었다면 확정을 마무리하고, 준비 또는 복원 중이었다면 이전 슬롯으로 복원합니다. 다른 서비스가 전환 중이면 복구를 거부합니다. 배포 중단 시 재개 방법과 Sales 업무 API 검증 범위는 [배포 판정과 복구 Wiki](https://github.com/Hyundai-Autoever-4th-ERP/infra/wiki/service-rollback)에서 확인할 수 있습니다.
 
 - [Jenkins 공통 파이프라인](vars/erpService.groovy)
 - [SSM 배포 요청](resources/erp/deploy-dev.sh)

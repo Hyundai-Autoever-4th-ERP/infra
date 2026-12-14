@@ -27,6 +27,7 @@ pipeline {
                 }
                 sh 'docker compose config --quiet'
                 sh '''
+                    sh ci/test-domain-recovery.sh
                     tar -cf - ci deploy | docker run --rm -i -w /workspace python:3.13-alpine sh -ec '
                         tar -xf -
                         python -B ci/test-gateway-recovery.py
