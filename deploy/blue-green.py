@@ -129,6 +129,31 @@ def readiness(service, slot):
     raise RuntimeError(f"Readiness failed for {service} {slot}")
 
 
+def wait_for_public_slot(url, header, slot):
+    expected = f"{header}: {slot}".lower()
+    for attempt in range(1, 16):
+        try:
+            response = run("curl", "-sS", "--max-time", "5", "-D", "-", "-o", "/dev/null",
+                           "-w", "%{http_code}", url, capture=True)
+        except subprocess.CalledProcessError as error:
+            if error.returncode not in (7, 28, 52, 56):
+                raise
+            reason = f"curl exit {error.returncode}"
+        else:
+            headers, status = response.rsplit("\n", 1)
+            reason = f"HTTP {status}"
+            if status == "200":
+                if expected in headers.lower().splitlines():
+                    return
+                reason += f" without {header}: {slot}"
+            elif status not in ("502", "503", "504"):
+                raise RuntimeError(f"{url}: {reason}")
+        print(f"Slot check {attempt}/15: {reason}", file=sys.stderr, flush=True)
+        if attempt < 15:
+            time.sleep(1)
+    raise RuntimeError(f"{url} did not reach {slot}: {reason}")
+
+
 def probe(service, slot, public, allow_empty_sales=False):
     check = "./check-dev-api.sh"
     smoke_env = {**os.environ, "ERP_EXPECT_EMPTY_SALES": "true" if allow_empty_sales else "false"}
@@ -136,14 +161,7 @@ def probe(service, slot, public, allow_empty_sales=False):
     if public:
         header = f"X-ERP-{domain.title()}-Slot"
         path = "/swagger-ui/index.html" if service == "api-gateway" else f"/docs/{domain}"
-        for _ in range(15):
-            response = run("curl", "-fsS", "--max-time", "5", "-D", "-", "-o", "/dev/null",
-                           "https://3.35.239.80" + path, capture=True)
-            if f"{header}: {slot}".lower() in response.lower().splitlines():
-                break
-            time.sleep(1)
-        else:
-            raise RuntimeError(f"Public route did not reach {service} {slot}")
+        wait_for_public_slot("https://3.35.239.80" + path, header, slot)
         run(check, service, env=smoke_env)
         if service == "erp-item":
             router = container(ROUTER)
