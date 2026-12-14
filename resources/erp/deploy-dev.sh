@@ -3,7 +3,13 @@ set -eu
 : "${AWS_REGION:?}" "${DEV_ECR_REGISTRY:?}" "${DEV_INSTANCE_ID:?}"
 aws_cli() {
     if command -v aws >/dev/null 2>&1; then aws "$@"; else
-        docker run --rm --network host public.ecr.aws/aws-cli/aws-cli:2.31.0 "$@"
+        docker run --rm --network host -e AWS_MAX_ATTEMPTS public.ecr.aws/aws-cli/aws-cli:2.31.0 "$@"
+    fi
+}
+record_ssm() {
+    if [ -n "${ERP_DEV_RECORD:-}" ]; then
+        printf '%s %s %s %s\n' "$1" "${ERP_DEV_ORIGINAL_BUILD:?}" "$2" "$digest" > "$ERP_DEV_RECORD.tmp"
+        mv "$ERP_DEV_RECORD.tmp" "$ERP_DEV_RECORD"
     fi
 }
 case "${ERP_SERVICE:?}" in
@@ -13,6 +19,11 @@ esac
 operation=${1:-deploy}
 parameters="service=$ERP_SERVICE"
 case "$operation" in
+reconcile)
+    : "${ERP_DEV_RECORD:?Reconcile requires a locked deployment record}"
+    id=${2:?Missing command ID}
+    digest=${3:?Missing image digest}
+    ;;
 pending)
     digest=sha256:$(printf '%064d' 0)
     release=none
@@ -47,16 +58,29 @@ deploy)
     ;;
 *) exit 2 ;;
 esac
-parameters="$parameters,digest=$digest"
-if [ "$operation" = pending ] || [ "$ERP_SERVICE" = api-gateway ]; then
-    parameters="$parameters,operation=$operation,release=$release"
+if [ "$operation" != reconcile ]; then
+    parameters="$parameters,digest=$digest"
+    if [ "$operation" = pending ] || [ "$ERP_SERVICE" = api-gateway ]; then
+        parameters="$parameters,operation=$operation,release=$release"
+    fi
+    # A lost submission response (or an interrupted process) cannot prove that SSM rejected the request.
+    record_ssm unconfirmed -
+    id=$(AWS_MAX_ATTEMPTS=1 aws_cli ssm send-command --region "$AWS_REGION" --instance-ids "$DEV_INSTANCE_ID" --document-name ERP-DeployServiceDev --parameters "$parameters" --query 'Command.CommandId' --output text)
+    case "$id" in ""|None|null) echo "SSM returned no command ID" >&2; exit 1 ;; esac
+    record_ssm unconfirmed "$id"
+    echo "Submitted SSM command $id for $ERP_SERVICE"
 fi
-id=$(aws_cli ssm send-command --region "$AWS_REGION" --instance-ids "$DEV_INSTANCE_ID" --document-name ERP-DeployServiceDev --parameters "$parameters" --query 'Command.CommandId' --output text)
 for attempt in $(seq 1 90); do
-    status=$(aws_cli ssm list-command-invocations --region "$AWS_REGION" --command-id "$id" --instance-id "$DEV_INSTANCE_ID" --query 'CommandInvocations[0].Status' --output text)
+    if ! status=$(aws_cli ssm list-command-invocations --region "$AWS_REGION" --command-id "$id" --instance-id "$DEV_INSTANCE_ID" --query 'CommandInvocations[0].Status' --output text); then
+        echo "Status unknown for SSM $id; no terminal result received" >&2
+        exit 1
+    fi
     case "$status" in
         Success)
-            output=$(aws_cli ssm list-command-invocations --region "$AWS_REGION" --command-id "$id" --details --query 'CommandInvocations[0].CommandPlugins[0].Output' --output text)
+            if ! output=$(aws_cli ssm list-command-invocations --region "$AWS_REGION" --command-id "$id" --details --query 'CommandInvocations[0].CommandPlugins[0].Output' --output text); then
+                [ -n "${ERP_DEV_RECORD:-}" ] || exit 1
+                output="SSM command $id succeeded; detailed output unavailable"
+            fi
             printf '%s\n' "$output"
             if [ "$operation" = pending ] && [ "$ERP_SERVICE" = api-gateway ]; then
                 if printf '%s\n' "$output" | grep -Fxq 'No pending release'; then
@@ -67,14 +91,17 @@ for attempt in $(seq 1 90); do
                     printf '%s\n' "$receipt" > ../.gateway-receipt
                 fi
             fi
+            record_ssm success "$id"
             echo "$operation completed: $ERP_SERVICE $(git rev-parse HEAD) $digest"
             exit 0 ;;
-        None|Pending|InProgress|Delayed) sleep 5 ;;
-        *)
+        None|Pending|InProgress|Delayed|Cancelling) sleep 5 ;;
+        Failed|Cancelled|TimedOut)
+            record_ssm failed "$id"
             echo "SSM $id: $status" >&2
             aws_cli ssm list-command-invocations --region "$AWS_REGION" --command-id "$id" --details --query 'CommandInvocations[0].CommandPlugins[0].Output' --output text >&2
             exit 1 ;;
+        *) echo "Unrecognized SSM status for $id: $status" >&2; exit 1 ;;
     esac
 done
-echo "SSM $id timed out" >&2
+echo "Polling ended before SSM $id reached a terminal state" >&2
 exit 1

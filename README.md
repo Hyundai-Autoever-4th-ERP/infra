@@ -79,6 +79,8 @@ Duck DNS의 A 레코드는 각 EC2의 고정 IP를 가리킵니다. 도메인 �
 
 `main` 빌드가 성공하고 배포 대상이 설정되어 있으면 해당 서비스의 후보 슬롯으로 자동 배포합니다. 특정 버전을 검증할 때는 Jenkins의 `erp-dev-release`에서 해당 서비스의 `develop`에 병합된 커밋을 지정할 수 있습니다. 개발 서버에서는 한 번에 한 서비스만 전환합니다. 도메인 배포가 중단되면 `erp-dev-release`에서 중단된 `SERVICE`를 선택하고 `RECOVER_DOMAIN`을 켠 뒤 `REVISION`을 비워 실행합니다. 전환을 확정하던 중이었다면 확정을 마무리하고, 준비 또는 복원 중이었다면 이전 슬롯으로 복원합니다. 다른 서비스가 전환 중이면 복구를 거부합니다. 배포 중단 시 재개 방법과 Sales 업무 API 검증 범위는 [배포 판정과 복구 Wiki](https://github.com/Hyundai-Autoever-4th-ERP/infra/wiki/service-rollback)에서 확인할 수 있습니다.
 
+도메인 `main` 자동 배포는 SSM 명령을 제출할 때 빌드 번호, 명령 ID, 이미지 digest를 커밋별로 기록합니다. 상태 조회가 끊기거나 대기가 끝나면 이력은 `unconfirmed`로 남습니다. 같은 커밋을 다시 빌드하면 기존 명령의 결과부터 조회하며, `REDEPLOY_DEV`를 켜도 이 단계에서는 새 명령을 보내지 않습니다. 기존 명령이 실패로 확정된 후 새 배포가 필요하면 다음 빌드에서 `REDEPLOY_DEV`를 선택합니다. 제출 응답 자체를 잃어 ID가 `-`이면 자동 재전송은 중지됩니다. 이때는 SSM 실행 기록에서 대상 인스턴스·서비스·digest·제출 시각을 대조해 원래 명령을 확인해야 합니다.
+
 - [Jenkins 공통 파이프라인](vars/erpService.groovy)
 - [SSM 배포 요청](resources/erp/deploy-dev.sh)
 - [EC2 배포 스크립트](deploy/deploy-service.sh)
