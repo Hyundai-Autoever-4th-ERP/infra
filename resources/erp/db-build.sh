@@ -65,6 +65,10 @@ if [ "$domain" = auth ]; then
     printf '%s\n' SPRING_DATA_REDIS_HOST=redis SPRING_DATA_REDIS_PORT=6379 > "$tmp/service.env"
 fi
 git archive HEAD > "$tmp/source.tar"
+if [ -n "${SQL_UPGRADE_BASE:-}" ]; then
+    git merge-base --is-ancestor "$SQL_UPGRADE_BASE" HEAD
+    git archive --prefix=previous/ "$SQL_UPGRADE_BASE" > "$tmp/previous.tar"
+fi
 # Only the two long-lived branches retain Gradle downloads across builds.
 set --
 case "${BRANCH_NAME:-}" in
@@ -76,30 +80,52 @@ esac
 docker create "$@" --name "$builder" -e JWT_SECRET --env-file "$tmp/service.env" --network "$network" -w /workspace \
     -e SPRING_DATASOURCE_URL="jdbc:postgresql://db:5432/$database" \
     -e SPRING_DATASOURCE_USERNAME="$user" -e SPRING_DATASOURCE_PASSWORD="$password" \
-    eclipse-temurin:25-jdk ./gradlew --no-daemon --max-workers=1 clean build >/dev/null
+    -e SQL_UPGRADE_BASE eclipse-temurin:25-jdk sh -ec '
+        if [ -n "${SQL_UPGRADE_BASE:-}" ]; then
+            (cd previous && ./gradlew --no-daemon --max-workers=1 bootJar)
+        fi
+        exec ./gradlew --no-daemon --max-workers=1 clean build
+    ' >/dev/null
+if [ -f "$tmp/previous.tar" ]; then
+    docker cp - "$builder:/workspace" < "$tmp/previous.tar"
+fi
 docker cp - "$builder:/workspace" < "$tmp/source.tar"
 docker start -a "$builder"
 test "$(docker inspect -f '{{.State.ExitCode}}' "$builder")" = 0
 
-# A missing PR base is treated as changed so that shallow checkouts cannot skip validation.
-if [ "${CHECK_SQL_RESTART:-false}" != true ]; then
-    [ -n "${CHANGE_TARGET:-}" ] || exit 0
-    if git diff --quiet "origin/$CHANGE_TARGET...HEAD" -- ':(glob)src/main/resources/**/*.sql'; then exit 0; fi
+restart=${CHECK_SQL_RESTART:-false}
+if [ -n "${CHANGE_TARGET:-}" ] && ! git diff --quiet "origin/$CHANGE_TARGET...HEAD" -- ':(glob)src/main/resources/**/*.sql'; then
+    restart=true
 fi
+if [ -z "${ERP_ARTIFACT_DIR:-}" ] && [ "$restart" != true ]; then exit 0; fi
+
+copy_jar() {
+    docker cp "$builder:/workspace/$1build/libs" "$tmp/libs-$2"
+    bootjar=
+    for jar in "$tmp/libs-$2"/*.jar; do
+        case "$jar" in *-plain.jar) continue ;; esac
+        test -f "$jar" && test -z "$bootjar" || exit 1
+        bootjar=$jar
+    done
+    cp "${bootjar:?No executable jar found}" "$tmp/$2.jar"
+}
+copy_jar '' current
+if [ -n "${ERP_ARTIFACT_DIR:-}" ]; then
+    mkdir -p "$ERP_ARTIFACT_DIR"
+    cp "$tmp/current.jar" "$ERP_ARTIFACT_DIR/app.jar"
+    git rev-parse HEAD > "$ERP_ARTIFACT_DIR/revision"
+    (cd "$ERP_ARTIFACT_DIR" && sha256sum app.jar > app.sha256 && cat app.sha256)
+fi
+
+[ "$restart" = true ] || exit 0
 app=$network-app
 restart_db=${domain}_restart
 docker exec "$db" createdb -U postgres -O "$user" "$restart_db"
-docker cp "$builder:/workspace/build/libs" "$tmp/libs"
-for jar in "$tmp"/libs/*.jar; do
-    case "$jar" in *-plain.jar) continue ;; esac
-    test -f "$jar" && test -z "${bootjar:-}"
-    bootjar=$jar
-done
 docker create --name "$app" -e JWT_SECRET --env-file "$tmp/service.env" --network "$network" \
     -e SERVER_PORT=8080 -e SPRING_DATASOURCE_URL="jdbc:postgresql://db:5432/$restart_db" \
     -e SPRING_DATASOURCE_USERNAME="$user" -e SPRING_DATASOURCE_PASSWORD="$password" \
     eclipse-temurin:25-jdk java -jar /app.jar >/dev/null
-docker cp "${bootjar:?No executable jar found}" "$app:/app.jar"
+
 boot() {
     docker start "$app" >/dev/null
     for attempt in $(seq 1 90); do
@@ -119,8 +145,33 @@ FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename
 \gexec
 SQL
 }
+if [ -n "${SQL_UPGRADE_BASE:-}" ]; then
+    copy_jar previous/ previous
+    docker cp "$tmp/previous.jar" "$app:/app.jar"
+    boot
+    docker stop "$app" >/dev/null
+    sql -c "CREATE TABLE ci_upgrade_probe (value text PRIMARY KEY); INSERT INTO ci_upgrade_probe VALUES ('must survive');"
+    # Keep existing primary keys while allowing new tables, columns and seed rows.
+    sql > "$tmp/keys.sql" <<'SQL'
+SELECT format('SELECT %L, to_jsonb(ROW(%s)) FROM %s;', conrelid::regclass::text,
+    (SELECT string_agg(quote_ident(attname), ', ' ORDER BY attnum) FROM pg_attribute
+     WHERE attrelid = conrelid AND attnum = ANY(conkey)), conrelid::regclass)
+FROM pg_constraint WHERE contype = 'p' AND connamespace = 'public'::regnamespace;
+SQL
+    sql < "$tmp/keys.sql" > "$tmp/old.keys"
+fi
+docker cp "$tmp/current.jar" "$app:/app.jar"
 boot
 docker stop "$app" >/dev/null
+if [ -n "${SQL_UPGRADE_BASE:-}" ]; then
+    sql < "$tmp/keys.sql" > "$tmp/new.keys"
+    export LC_ALL=C
+    sort "$tmp/old.keys" > "$tmp/old.sorted"
+    sort "$tmp/new.keys" > "$tmp/new.sorted"
+    comm -23 "$tmp/old.sorted" "$tmp/new.sorted" > "$tmp/missing"
+    test ! -s "$tmp/missing" || { echo "Upgrade removed primary keys" >&2; exit 1; }
+    echo "SQL upgrade: existing primary keys preserved"
+fi
 sql -c "CREATE TABLE ci_restart_probe (value text PRIMARY KEY); INSERT INTO ci_restart_probe VALUES ('must survive');"
 case "$domain" in
     procurement) sql -c "INSERT INTO vendors (code,name,active) VALUES ('CI-RESTART','CI',true)" ;;

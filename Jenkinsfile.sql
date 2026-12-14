@@ -37,7 +37,7 @@ pipeline {
                     for (String row : readFile('open-prs').readLines()) {
                         def fields = row.tokenize()
                         def repo = fields[0], number = fields[1], sha = fields[2], base = fields[3]
-                        def stamp = "merge-tested/$repo-$number-$sha-$base"
+                        def stamp = "upgrade-tested/$repo-$number-$sha-$base"
                         if (fileExists(stamp + '.reported')) { continue }
                         withEnv(["ERP_SERVICE=$repo", "PR_NUMBER=$number", "EXPECTED_SHA=$sha", "BASE_SHA=$base", "CHECK_SQL_RESTART=true", "BRANCH_NAME=pr"]) {
                             if (!fileExists(stamp)) {
@@ -51,7 +51,7 @@ pipeline {
                                             test "$(git rev-parse HEAD)" = "$BASE_SHA"
                                             git -c user.name=Jenkins -c user.email=ci@localhost merge --no-ff --no-edit "$EXPECTED_SHA"
                                             git merge-base --is-ancestor "$EXPECTED_SHA" HEAD
-                                            sh ../infra/resources/erp/db-build.sh
+                                            SQL_UPGRADE_BASE="$BASE_SHA" sh ../infra/resources/erp/db-build.sh
                                         '''
                                     }
                                     writeFile file: stamp, text: env.BUILD_URL

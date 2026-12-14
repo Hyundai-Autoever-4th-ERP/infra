@@ -10,13 +10,23 @@ git -c user.name=test -c user.email=test@example.com commit --allow-empty -qm fi
 export DEV_INSTANCE_ID=test ERP_SERVICE=erp-item AWS_REGION=test DEV_ECR_REGISTRY=registry.test
 export ERP_DEV_DEPLOY_LEDGER="$root/history" BUILD_NUMBER=17
 dir="$ERP_DEV_DEPLOY_LEDGER/$DEV_INSTANCE_ID/$ERP_SERVICE"
-mkdir -p "$dir" bin
+export ERP_ARTIFACT_DIR="$root/artifact"
+mkdir -p "$dir" bin "$ERP_ARTIFACT_DIR"
+git rev-parse HEAD > artifact/revision
+printf 'tested' > artifact/app.jar
+(cd artifact && sha256sum app.jar > app.sha256)
 record="$dir/$(git rev-parse HEAD)"
 export TEST_DIGEST=sha256:$(printf '%064d' 1)
 export PATH="$root/bin:$PATH"
 cat > bin/docker <<'MOCK'
 #!/bin/sh
 echo "$1" >> docker-calls
+if [ "$1" = build ]; then
+    test "$6" = "$ERP_ARTIFACT_DIR" || exit 1
+    cat > runtime.Dockerfile
+    grep -Fxq 'COPY app.jar app.jar' runtime.Dockerfile || exit 1
+    if grep -q gradlew runtime.Dockerfile; then exit 1; fi
+fi
 case "$1 $2" in
     'image inspect') echo "$DEV_ECR_REGISTRY/$ERP_SERVICE@$TEST_DIGEST" ;;
     'login --username') cat >/dev/null ;;
@@ -44,6 +54,13 @@ chmod +x bin/*
 expect_failure() {
     if sh "$wrapper"; then echo 'Unexpected success' >&2; exit 1; fi
 }
+echo wrong > artifact/revision
+if sh "$ERP_DEV_DEPLOY_SCRIPT"; then exit 1; fi
+git rev-parse HEAD > artifact/revision
+printf 'changed' > artifact/app.jar
+if sh "$ERP_DEV_DEPLOY_SCRIPT"; then exit 1; fi
+printf 'tested' > artifact/app.jar
+if grep -Eq '^(build|push)$' docker-calls; then exit 1; fi
 echo offline > remote-status
 expect_failure
 grep -Fxq "unconfirmed 17 fixture-id $TEST_DIGEST" "$record"
