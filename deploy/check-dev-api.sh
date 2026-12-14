@@ -89,7 +89,7 @@ else:
 PY
 ) || return 1
     if [ "$result" = empty ]; then
-        if [ "$name" = sales ] && { [ "$domain" = api-gateway ] || [ "${ERP_EXPECT_EMPTY_SALES:-false}" = true ]; }; then
+        if [ "$domain" = sales ] && [ "${ERP_EXPECT_EMPTY_SALES:-false}" = true ]; then
             echo "$name: empty OpenAPI document; business API unverified"
             return 0
         fi

@@ -30,6 +30,7 @@ pipeline {
                     tar -cf - ci deploy | docker run --rm -i -w /workspace python:3.13-alpine sh -ec '
                         tar -xf -
                         python -B ci/test-gateway-recovery.py
+                        python -B ci/test-gateway-sales-smoke.py
                         python -B ci/test-blue-green.py RecoveryTest
                     '
                 '''
