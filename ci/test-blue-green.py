@@ -39,6 +39,26 @@ FIXTURE_PORTS = {"auth": 8081, "inventory": 8083, "procurement": 8084, "sales": 
 
 
 class RecoveryTest(unittest.TestCase):
+    def test_public_slot_retries_only_transient_failures(self):
+        ok = "X-ERP-Item-Slot: green\r\n\r\n200"
+        for failure in (502, 503, 504):
+            with self.subTest(status=failure), patch.object(bg, "time") as clock, patch.object(
+                    bg, "run", side_effect=[f"X-ERP-Item-Slot: green\n\n{failure}", ok]) as run:
+                bg.wait_for_public_slot("http://test/docs/item", "X-ERP-Item-Slot", "green")
+                self.assertEqual(run.call_count, 2)
+                clock.sleep.assert_called_once_with(1)
+        with patch.object(bg, "run", return_value="X-ERP-Item-Slot: green\n\n401") as run:
+            with self.assertRaisesRegex(RuntimeError, "HTTP 401"):
+                bg.wait_for_public_slot("http://test/docs/item", "X-ERP-Item-Slot", "green")
+            run.assert_called_once()
+
+    def test_public_slot_needs_the_expected_header_after_connection_recovers(self):
+        with patch.object(bg, "time"), patch.object(bg, "run", side_effect=[
+                subprocess.CalledProcessError(7, "curl"), "X-ERP-Item-Slot: blue\n\n200",
+                "X-ERP-Item-Slot: green\n\n200"]) as run:
+            bg.wait_for_public_slot("http://test/docs/item", "X-ERP-Item-Slot", "green")
+            self.assertEqual(run.call_count, 3)
+
     def test_interruption_and_stale_receipts(self):
         with tempfile.TemporaryDirectory() as root, patch.object(bg, "JOURNAL", Path(root) / "transition"):
             tx = dict(service="api-gateway", image="registry/app@sha256:example", token="current",
@@ -145,7 +165,7 @@ services:
                     name = f"{domain}-{slot}"
                     Path(name + ".conf").write_text(
                         f"server {{ listen {port}; default_type application/json; "
-                        """location = /v3/api-docs { return 200 '{"openapi":"3.0.1","paths":{}}'; } """
+                        """location = /v3/api-docs { if (-f /tmp/reject-docs) { return 502; } return 200 '{"openapi":"3.0.1","paths":{}}'; } """
                         "location / { "
                         f"""return 200 '{{"status":"UP","fixture":"{name}","peer":"$remote_addr"}}'; }} }}\n""")
                     overlay.write(f"  {name}:\n    volumes: [./{name}.conf:/etc/nginx/conf.d/default.conf:ro]\n")
@@ -287,18 +307,55 @@ services:
                             for name, slot in expected.items():
                                 assert_fixture(name, slot)
                             self.assertEqual(external(), ("blue", "green"))
-                # A rejected release of a second domain restores it without changing the others.
-                def reject_sales(svc, slot, public, allow_empty_sales=False):
-                    probe(svc, slot, public)
-                    if svc == "erp-sales" and slot == "blue" and public:
-                        raise RuntimeError("failed sales acceptance")
-                with patch.object(bg, "probe", side_effect=reject_sales):
-                    with self.assertRaisesRegex(RuntimeError, "failed sales acceptance"):
-                        bg.release("erp-sales", NGINX, "deploy", "rollback-test")
-                for domain in expected:
-                    assert_fixture(domain, "green")
-                assert_notification_peers("green")
-                direct(source=bg.container("sales-green"))
+                # Exercise the production header check through the real edge and router.
+                original_switch = bg.switch
+                for transient in (False, True):
+                    failures = []
+                    candidate_requests = []
+                    injected = False
+
+                    def switch_with_fault(svc, slot):
+                        nonlocal injected
+                        if slot == "blue" and not injected:
+                            injected = True
+                            call(*compose, "exec", "-T", "sales-blue", "touch", "/tmp/reject-docs")
+                        original_switch(svc, slot)
+
+                    def sales_probe(svc, slot, public, allow_empty_sales=False):
+                        def public_request(*args, **kwargs):
+                            reply = call(*args, **kwargs)
+                            if slot == "blue":
+                                candidate_requests.append(reply)
+                                if reply.endswith("502"):
+                                    failures.append(502)
+                                    if transient:
+                                        call(*compose, "exec", "-T", "sales-blue", "rm", "-f", "/tmp/reject-docs")
+                            return reply
+
+                        if public:
+                            with patch.object(bg, "run", side_effect=public_request):
+                                bg.wait_for_public_slot(f"http://{addr}/docs/sales", "X-ERP-Sales-Slot", slot)
+                        probe(svc, slot, public)
+
+                    with patch.object(bg, "probe", side_effect=sales_probe), \
+                            patch.object(bg, "switch", side_effect=switch_with_fault):
+                        if transient:
+                            bg.release("erp-sales", NGINX, "deploy", "retry-test")
+                        else:
+                            with self.assertRaisesRegex(RuntimeError, "HTTP 502"):
+                                bg.release("erp-sales", NGINX, "deploy", "rollback-test")
+                    if transient:
+                        self.assertEqual(len(failures), 1)
+                    else:
+                        self.assertEqual(len(candidate_requests), 15)
+                        self.assertTrue(candidate_requests[-1].endswith("502"))
+                    self.assertFalse(bg.JOURNAL.exists())
+                    expected["sales"] = "blue" if transient else "green"
+                    for domain, slot in expected.items():
+                        assert_fixture(domain, slot)
+                    if not transient:
+                        assert_notification_peers("green")
+                    direct(source=bg.container("sales-" + expected["sales"]))
 
     @staticmethod
     def wait_until(fn):
