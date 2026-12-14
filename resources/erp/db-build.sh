@@ -71,8 +71,10 @@ if [ -n "${SQL_UPGRADE_BASE:-}" ]; then
 fi
 # Only the two long-lived branches retain Gradle downloads across builds.
 set --
+cache_option=--no-build-cache
 case "${BRANCH_NAME:-}" in
     main|develop)
+        cache_option=--build-cache
         set -- --mount "type=volume,source=gradle-${ERP_SERVICE}-${BRANCH_NAME},target=/gradle-cache" \
             -e GRADLE_USER_HOME=/gradle-cache
         ;;
@@ -81,6 +83,9 @@ esac
 cat > "$tmp/ci.init.gradle" <<'GRADLE'
 allprojects {
     tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
+        // Each CI build starts its own database and must exercise it.
+        outputs.doNotCacheIf('Run tests against the current CI database') { true }
+        outputs.upToDateWhen { false }
         minHeapSize = '64m'
         maxHeapSize = '256m'
         maxParallelForks = 1
@@ -91,8 +96,8 @@ GRADLE
 docker create "$@" --name "$builder" -e JWT_SECRET --env-file "$tmp/service.env" --network "$network" -w /workspace \
     -e SPRING_DATASOURCE_URL="jdbc:postgresql://db:5432/$database" \
     -e SPRING_DATASOURCE_USERNAME="$user" -e SPRING_DATASOURCE_PASSWORD="$password" \
-    -e SQL_UPGRADE_BASE eclipse-temurin:25-jdk sh -ec '
-        set -- --no-daemon --max-workers=1 --init-script /tmp/ci.init.gradle \
+    -e GRADLE_CACHE_OPTION="$cache_option" -e SQL_UPGRADE_BASE eclipse-temurin:25-jdk sh -ec '
+        set -- "$GRADLE_CACHE_OPTION" --no-daemon --max-workers=1 --init-script /tmp/ci.init.gradle \
             "-Dorg.gradle.jvmargs=-Xms64m -Xmx320m -XX:MaxMetaspaceSize=256m -XX:+UseSerialGC"
         if [ -n "${SQL_UPGRADE_BASE:-}" ]; then
             (cd previous && ./gradlew "$@" bootJar)
