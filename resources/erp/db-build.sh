@@ -93,7 +93,7 @@ allprojects {
     }
 }
 GRADLE
-docker create "$@" --name "$builder" -e JWT_SECRET --env-file "$tmp/service.env" --network "$network" -w /workspace \
+docker create "$@" --cpus=0.85 --name "$builder" -e JWT_SECRET --env-file "$tmp/service.env" --network "$network" -w /workspace \
     -e SPRING_DATASOURCE_URL="jdbc:postgresql://db:5432/$database" \
     -e SPRING_DATASOURCE_USERNAME="$user" -e SPRING_DATASOURCE_PASSWORD="$password" \
     -e GRADLE_CACHE_OPTION="$cache_option" -e SQL_UPGRADE_BASE eclipse-temurin:25-jdk sh -ec '
