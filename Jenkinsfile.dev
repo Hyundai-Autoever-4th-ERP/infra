@@ -57,6 +57,9 @@ pipeline {
                             docker build -t "$LOCAL_IMAGE" -f api-gateway/Dockerfile .
                             sh ci/check-gateway.sh "$LOCAL_IMAGE"
                         else
+                            ERP_ARTIFACT_DIR=$(mktemp -d)
+                            export ERP_ARTIFACT_DIR
+                            trap 'rm -rf "$ERP_ARTIFACT_DIR"' EXIT
                             sh ../resources/erp/db-build.sh
                         fi
                         sh ../resources/erp/deploy-dev.sh

@@ -45,7 +45,19 @@ deploy)
     if [ "$ERP_SERVICE" = api-gateway ]; then
         docker tag "${LOCAL_IMAGE:?}" "$image"
     else
-        docker build -t "$image" .
+        artifact=${ERP_ARTIFACT_DIR:?Missing tested JAR directory}
+        test "$(cat "$artifact/revision")" = "$(git rev-parse HEAD)" || {
+            echo 'Tested revision does not match deployment' >&2
+            exit 1
+        }
+        (cd "$artifact" && sha256sum -c app.sha256)
+        docker build -t "$image" -f - "$artifact" <<'DOCKERFILE'
+FROM eclipse-temurin:25-jre
+WORKDIR /app
+COPY app.jar app.jar
+USER 10001
+ENTRYPOINT ["java", "-jar", "app.jar"]
+DOCKERFILE
     fi
     docker push "$image"
     digest=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" |

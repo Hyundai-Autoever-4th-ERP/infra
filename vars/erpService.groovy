@@ -1,6 +1,6 @@
 def call(String service) {
     pipeline {
-        agent none
+        agent { label 'erp-ci-db' }
         options {
             disableConcurrentBuilds()
         }
@@ -9,9 +9,13 @@ def call(String service) {
         }
         stages {
             stage('Test and build') {
-                agent { label 'erp-ci-db' }
                 options { timeout(time: 20, unit: 'MINUTES') }
                 steps {
+                    script {
+                        if (env.BRANCH_NAME == 'main' && env.DEV_INSTANCE_ID?.trim()) {
+                            env.ERP_ARTIFACT_DIR = "${pwd(tmp: true)}/erp-jar-${env.BUILD_NUMBER}"
+                        }
+                    }
                     withEnv(["ERP_SERVICE=${service}"]) {
                         sh(script: libraryResource('erp/db-build.sh'))
                     }
@@ -25,7 +29,6 @@ def call(String service) {
                         expression { env.DEV_INSTANCE_ID?.trim() }
                     }
                 }
-                agent { label 'erp-ci-db' }
                 options { timeout(time: 20, unit: 'MINUTES') }
                 steps {
                     script {
@@ -35,6 +38,15 @@ def call(String service) {
                                  "ERP_REDEPLOY_DEV=${params.REDEPLOY_DEV == true}"]) {
                             sh(script: libraryResource('erp/deploy-dev-once.sh'))
                         }
+                    }
+                }
+            }
+        }
+        post {
+            always {
+                script {
+                    if (env.ERP_ARTIFACT_DIR) {
+                        dir(env.ERP_ARTIFACT_DIR) { deleteDir() }
                     }
                 }
             }
