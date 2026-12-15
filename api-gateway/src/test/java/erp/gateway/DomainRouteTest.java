@@ -105,7 +105,7 @@ class DomainRouteTest {
 
     @ParameterizedTest
     @CsvSource({"GET,/api/v1/items,item", "GET,/api/v1/notifications,notification",
-            "POST,/internal/notifications/events,notification"})
+            "PATCH,/api/v1/notifications/1/read,notification"})
     void forwardsOnlyVerifiedAccessTokens(String method, String path, String domain,
                                           @LocalServerPort int port) throws Exception {
         var client = HttpClient.newHttpClient();
@@ -118,6 +118,21 @@ class DomainRouteTest {
                 HttpResponse.BodyHandlers.ofString());
         assertEquals(200, response.statusCode());
         assertEquals(domain + " " + path, response.body());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void doesNotRouteInternalNotificationEvents(boolean authenticated, @LocalServerPort int port) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/internal/notifications/events"))
+                .POST(HttpRequest.BodyPublishers.noBody());
+        if (authenticated) {
+            String token = Jwts.builder().subject("erp-procurement").claim("tokenType", "ACCESS")
+                    .claim("role", "NOTIFICATION_PUBLISHER")
+                    .expiration(Date.from(Instant.now().plusSeconds(60))).signWith(SIGNING_KEY).compact();
+            request.header("Authorization", "Bearer " + token);
+        }
+        var response = HttpClient.newHttpClient().send(request.build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(404, response.statusCode());
     }
 
     @AfterAll
