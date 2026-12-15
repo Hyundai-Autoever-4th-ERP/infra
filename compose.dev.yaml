@@ -8,7 +8,12 @@ x-dev-logging: &dev-logging
 services:
   gateway:
     image: ${GATEWAY_IMAGE:?Set GATEWAY_IMAGE}
+    networks: [default, gateway-cache]
     environment:
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_DATA_REDIS_USERNAME: gateway
+      SPRING_DATA_REDIS_PASSWORD: ${GATEWAY_REDIS_PASSWORD:?Set GATEWAY_REDIS_PASSWORD}
       JWT_SECRET: ${JWT_SECRET:?Set development JWT_SECRET}
       AUTH_SERVICE_URL: http://erp-auth:8081
       ITEM_SERVICE_URL: http://erp-item:8082
@@ -25,14 +30,19 @@ services:
     image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     environment:
       REDISCLI_AUTH: ${AUTH_REDIS_PASSWORD:?Set AUTH_REDIS_PASSWORD}
+      GATEWAY_REDIS_PASSWORD: ${GATEWAY_REDIS_PASSWORD:?Set GATEWAY_REDIS_PASSWORD}
     command:
       - sh
       - -ec
       - |
         hash=$$(printf '%s' "$$REDISCLI_AUTH" | sha256sum | cut -d' ' -f1)
+        test "$$REDISCLI_AUTH" != "$$GATEWAY_REDIS_PASSWORD" || { echo 'Use separate Redis passwords' >&2; exit 1; }
+        gateway_hash=$$(printf '%s' "$$GATEWAY_REDIS_PASSWORD" | sha256sum | cut -d' ' -f1)
+        unset GATEWAY_REDIS_PASSWORD
         exec docker-entrypoint.sh redis-server --user default on "#$$hash" '~*' '&*' '+@all' \
+          --user gateway on "#$$gateway_hash" '~blocked:*' '+exists' \
           --appendonly yes --maxmemory 128mb --maxmemory-policy noeviction
-    networks: [auth-cache]
+    networks: [auth-cache, gateway-cache]
     volumes: [auth-redis-data:/data]
     mem_limit: 384m
     healthcheck:
@@ -114,6 +124,7 @@ services:
 
 networks:
   auth-cache: {internal: true}
+  gateway-cache: {internal: true}
 
 volumes:
   auth-redis-data: {}

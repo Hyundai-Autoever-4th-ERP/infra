@@ -132,7 +132,8 @@ class SlotTest(unittest.TestCase):
             Path(name).touch()
         key = secrets.token_hex(16)
         token = test_header(key)
-        settings = dict(JWT_SECRET=key, AUTH_REDIS_PASSWORD=secrets.token_hex(32), GATEWAY_IMAGE=os.environ["BG_TEST_GATEWAY"],
+        settings = dict(JWT_SECRET=key, AUTH_REDIS_PASSWORD=secrets.token_hex(32),
+                        GATEWAY_REDIS_PASSWORD=secrets.token_hex(32), GATEWAY_IMAGE=os.environ["BG_TEST_GATEWAY"],
                         ITEM_IMAGE=os.environ["BG_TEST_ITEM"], COMPOSE_PROJECT_NAME="erp-bg-" + secrets.token_hex(4))
         for domain in ["AUTH", "ITEM", "SALES", "INVENTORY", "PROCUREMENT", "NOTIFICATION"]:
             settings[domain + "_DB_URL"] = "jdbc:postgresql://db:5432/item"
@@ -188,7 +189,7 @@ services:
             for svc in bg.PREFIX:
                 bg.write(*bg.route(svc, "blue"))
             self.addCleanup(subprocess.run, [*compose, "--profile", "slots", "down", "-v"], check=True)
-            call(*compose, "up", "-d", "--wait", "db", "gateway", "edge", "domain-router")
+            call(*compose, "up", "-d", "--wait", "db", "redis", "gateway", "edge", "domain-router")
             call(*compose, "up", "-d", "--no-deps", *(bg.slot_name(s, "blue") for s in bg.PREFIX))
             addr = call(*compose, "port", "gateway", "38080", capture=True)
             # Keep a caller in the Sales network namespace throughout the switches.

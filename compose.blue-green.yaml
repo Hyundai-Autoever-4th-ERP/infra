@@ -7,6 +7,7 @@ x-slot: &slot
 x-gateway: &gateway
   <<: *slot
   extends: {file: compose.dev.yaml, service: gateway}
+  networks: !reset []
   network_mode: service:gateway
 x-auth: &auth
   <<: *slot
@@ -49,7 +50,7 @@ services:
     image: *router
     entrypoint: ["sleep", "infinity"]
     environment: !reset {}
-    networks: [default, item-clients, notify-in-gateway]
+    networks: [default, item-clients, notify-in-gateway, gateway-cache]
     ports: !override ["127.0.0.1:8080:8080", "127.0.0.1:18080:18080"]
 
   # One internal Nginx. Each listener binds the interface reachable by its allowed callers.
