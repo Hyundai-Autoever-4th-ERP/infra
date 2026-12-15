@@ -34,10 +34,19 @@ services:
     cpus: 0.30
   grafana:
     <<: *private
-    image: grafana/grafana:12.2.0@sha256:74144189b38447facf737dfd0f3906e42e0776212bf575dc3334c3609183adf7
+    image: grafana/grafana:12.4.17@sha256:dd99fc996790aa7d70afa503d81df867f5be799277f5b63386a3e94b6f17181b
     environment:
       GF_SERVER_HTTP_ADDR: 127.0.0.1
       GF_SERVER_HTTP_PORT: "13000"
+      GF_SERVER_DOMAIN: cog-monitor.duckdns.org
+      GF_SERVER_ROOT_URL: https://cog-monitor.duckdns.org/
+      GF_SECURITY_COOKIE_SECURE: "true"
+      GF_SECURITY_COOKIE_SAMESITE: lax
+      GF_PUBLIC_DASHBOARDS_ENABLED: "false"
+      GF_SNAPSHOTS_ENABLED: "false"
+      GF_METRICS_ENABLED: "false"
+      # This dashboard polls Prometheus. Persistent Live sockets delay Gateway slot switches.
+      GF_LIVE_MAX_CONNECTIONS: "0"
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_AUTH_ANONYMOUS_ENABLED: "false"
       GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/admin-password
