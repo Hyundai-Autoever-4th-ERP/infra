@@ -79,7 +79,7 @@ Gateway는 보호 경로에서 JWT를 검증한 뒤 사번으로 차단 키가 �
 
 ## 개발 서버 모니터링
 
-[Grafana 접속과 장애 확인 순서](monitoring/README.md)를 따라 Gateway, Redis 차단 키 조회, 여섯 서비스의 상태를 확인합니다. 특정 요청은 응답 헤더의 `X-Request-Id`로 Gateway 로그에서 찾을 수 있습니다.
+[Grafana 대시보드](https://cog-monitor.duckdns.org/d/erp-dev)에 로그인하면 포트 포워딩 없이 Gateway, Redis 차단 키 조회, 여섯 서비스의 상태를 볼 수 있습니다. [장애 확인 순서와 내부 Prometheus 접속 방법](monitoring/README.md)도 참고하세요. 특정 요청은 응답 헤더의 `X-Request-Id`로 Gateway 로그에서 찾을 수 있습니다.
 
 ## CI/CD
 
