@@ -55,8 +55,6 @@ flowchart LR
 
 부품을 내부에서 조회할 때는 검증된 사용자의 Bearer 토큰을 전달합니다. 알림 이벤트를 발신할 때는 호출 서비스의 이름이 `sub`에 담긴 발신용 토큰을 사용합니다. [서비스별 호출 경로와 권한](https://github.com/Hyundai-Autoever-4th-ERP/infra/wiki/service-architecture)
 
-구매 확정 알림의 자동 전송은 기본적으로 꺼져 있습니다. 구매 서비스가 전송 기능을 지원하고 알림 서비스에서 발신자 `erp-procurement`를 허용한 뒤, 서버에서만 `PROCUREMENT_NOTIFICATION_PUBLISHER_TOKEN`을 설정하고 `PROCUREMENT_NOTIFICATION_OUTBOX_ENABLED=true`로 켭니다.
-
 Duck DNS의 A 레코드는 각 EC2의 고정 IP를 가리킵니다. 도메인 인증서는 각 서버의 기존 Certbot 타이머가 갱신합니다. Nginx 설정은 개발 EC2의 `/etc/nginx/conf.d/zz-cog-erp.conf`와 Jenkins EC2의 `/opt/erp-jenkins-edge/zz-cog-jenkins.conf`에 배치합니다. [도메인별 Nginx 설정](deploy/nginx)
 
 - [Gateway 라우팅 설정](api-gateway/src/main/resources/application.yml)
