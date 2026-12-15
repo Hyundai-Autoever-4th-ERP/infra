@@ -6,11 +6,13 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import io.jsonwebtoken.Jwts;
 import javax.crypto.SecretKey;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.Date;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -40,6 +42,7 @@ class DomainRouteTest {
     private static final String TEST_SECRET = Base64.getEncoder().encodeToString(Jwts.SIG.HS256.key().build().getEncoded());
     private static final SecretKey SIGNING_KEY = io.jsonwebtoken.security.Keys.hmacShaKeyFor(TEST_SECRET.getBytes(StandardCharsets.UTF_8));
     private static final List<HttpServer> upstreams = new ArrayList<>();
+    private static final AtomicInteger upstreamCalls = new AtomicInteger();
 
     // #52 추가: 테스트에는 실제 Redis가 없으므로 Mock으로 대체한다
     // (Dockerfile 빌드 안의 check 단계에도 Redis가 없다)
@@ -58,6 +61,7 @@ class DomainRouteTest {
         for (String domain : List.of("auth", "item", "inventory", "procurement", "sales", "notification")) {
             HttpServer upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             upstream.createContext("/", exchange -> {
+                upstreamCalls.incrementAndGet();
                 byte[] body = (domain + " " + exchange.getRequestURI()).getBytes(StandardCharsets.UTF_8);
                 exchange.sendResponseHeaders(200, body.length);
                 try (var output = exchange.getResponseBody()) {
@@ -207,13 +211,28 @@ class DomainRouteTest {
         assertEquals(200, response.statusCode());
     }
 
-    // #52 추가: Redis 장애 시 fail-closed로 503
-    @Test
-    void failsClosedWhenRedisIsDown(@LocalServerPort int port) throws Exception {
-        when(redis.hasKey(anyString())).thenReturn(Mono.error(new RedisConnectionFailureException("down")));
-        var response = callVendors(port, accessToken("A001", "ACTIVE"));
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void failsClosedWhenRedisIsDown(boolean blocked, @LocalServerPort int port) throws Exception {
+        assertUnavailableWithoutForwarding(port, blocked, Mono.error(new RedisConnectionFailureException("down")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void failsClosedWhenRedisTimesOut(boolean blocked, @LocalServerPort int port) throws Exception {
+        assertUnavailableWithoutForwarding(port, blocked, Mono.never());
+    }
+
+    private void assertUnavailableWithoutForwarding(int port, boolean blocked, Mono<Boolean> failure) throws Exception {
+        String token = accessToken("A001", "ACTIVE");
+        when(redis.hasKey("blocked:A001")).thenReturn(Mono.just(blocked)).thenReturn(failure);
+        assertEquals(blocked ? 403 : 200, callVendors(port, token).statusCode());
+
+        int before = upstreamCalls.get();
+        var response = callVendors(port, token);
         assertEquals(503, response.statusCode());
         assertTrue(response.body().contains("AUTH_UNAVAILABLE"));
+        assertEquals(before, upstreamCalls.get());
     }
 
     // #52 추가: 테스트용 액세스 토큰 생성
@@ -225,6 +244,7 @@ class DomainRouteTest {
     // #52 추가: 보호 경로(/api/v1/vendors) 호출
     private static HttpResponse<String> callVendors(int port, String token) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/vendors"))
+                .timeout(Duration.ofSeconds(5))
                 .header("Authorization", "Bearer " + token).GET().build();
         return HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
     }
