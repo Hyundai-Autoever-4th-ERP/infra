@@ -79,24 +79,49 @@ Gateway는 보호 경로에서 JWT를 검증한 뒤 사번으로 차단 키가 �
 
 ## CI/CD
 
-여섯 도메인 저장소는 Jenkins 공통 파이프라인을 사용합니다.
+### 개발 서버 배포
 
-| 단계 | 작업 |
-|---|---|
-| CI | 임시 PostgreSQL 실행, Gradle 테스트 및 빌드 |
-| 이미지 등록 | 빌드한 Docker 이미지를 Amazon ECR에 업로드 |
-| CD | AWS Systems Manager를 통해 개발 EC2에 배포 |
-| 배포 검증 | 후보 슬롯에서 기동과 API를 확인한 뒤 전환하고, 공개 HTTPS 경로에서 슬롯과 응답을 다시 확인 |
-| 배포 확정 | 기존 Nginx 연결 처리가 끝나면 배포 이미지 digest를 기록하고 이전 슬롯을 중지. Gateway는 Jenkins에서 Swagger 실행까지 확인 |
+**자동 배포** · 도메인 서비스는 `DEV_INSTANCE_ID`가 설정돼 있으면 `main` 빌드 성공 후 개발 서버에 배포된다.
 
-슬롯 확인 GET은 HTTP 200과 대상 슬롯 헤더가 함께 와야 통과합니다. 502·503·504나 일시적인 연결 오류가 나면 1초 간격으로 최대 15회(첫 요청 포함) 확인합니다. 전환 직후 후보 슬롯이 끝까지 검사를 통과하지 못하면 이전 슬롯으로 되돌리고 공개 경로를 다시 확인합니다.
+**수동 배포** · [Jenkins → erp-dev-release](https://cog-jenkins.duckdns.org/job/erp-dev-release/)에서 서비스와 커밋을 지정한다.
 
-`main` 빌드가 성공하고 배포 대상이 설정되어 있으면 해당 서비스의 후보 슬롯으로 자동 배포합니다. 특정 버전을 검증할 때는 Jenkins의 `erp-dev-release`에서 해당 서비스의 `develop`에 병합된 커밋을 지정할 수 있습니다. 개발 서버에서는 한 번에 한 서비스만 전환합니다. 도메인 배포가 중단되면 `erp-dev-release`에서 중단된 `SERVICE`를 선택하고 `RECOVER_DOMAIN`을 켠 뒤 `REVISION`을 비워 실행합니다. 전환을 확정하던 중이었다면 확정을 마무리하고, 준비 또는 복원 중이었다면 이전 슬롯으로 복원합니다. 다른 서비스가 전환 중이면 복구를 거부합니다. 배포 중단 시 재개 방법과 Sales 업무 API 검증 범위는 [배포 판정과 복구 Wiki](https://github.com/Hyundai-Autoever-4th-ERP/infra/wiki/service-rollback)에서 확인할 수 있습니다.
+| 대상 | `SERVICE` | `REVISION` (40자리 SHA) |
+| --- | --- | --- |
+| 도메인 | 해당 서비스명 | 해당 저장소의 `develop`에 포함된 커밋 |
+| Gateway | `api-gateway` | `infra`의 `main` 또는 `develop`에 포함된 커밋 |
 
-도메인 `main` 자동 배포는 SSM 명령을 제출할 때 빌드 번호, 명령 ID, 이미지 digest를 커밋별로 기록합니다. 상태 조회가 끊기거나 대기가 끝나면 이력은 `unconfirmed`로 남습니다. 같은 커밋을 다시 빌드하면 기존 명령의 결과부터 조회하며, `REDEPLOY_DEV`를 켜도 이 단계에서는 새 명령을 보내지 않습니다. 기존 명령이 실패로 확정된 후 새 배포가 필요하면 다음 빌드에서 `REDEPLOY_DEV`를 선택합니다. 제출 응답 자체를 잃어 ID가 `-`이면 자동 재전송은 중지됩니다. 이때는 SSM 실행 기록에서 대상 인스턴스·서비스·digest·제출 시각을 대조해 원래 명령을 확인해야 합니다.
+### 슬롯 전환과 검증
 
-슬롯 전환 직후 공개 경로에서 502·503·504가 발생하면 최초 호출을 포함해 최대 15회 확인합니다. 새 슬롯 검증이 계속 실패하면 이전 슬롯으로 복원하고 다시 검사합니다. [Jenkins 메시지별 복구와 재시도](https://github.com/Hyundai-Autoever-4th-ERP/infra/wiki/jenkins-deployment-recovery)
+여섯 도메인은 임시 PostgreSQL을 띄워 Gradle 테스트와 빌드를 진행한다. Jenkins는 이미지를 Amazon ECR에 올리고 SSM으로 개발 EC2에 배포를 요청한다.
 
-- [Jenkins 공통 파이프라인](vars/erpService.groovy)
-- [SSM 배포 요청](resources/erp/deploy-dev.sh)
-- [EC2 배포 스크립트](deploy/deploy-service.sh)
+1. **전환 전** — 후보 슬롯의 기동 상태와 API를 확인한 뒤 Nginx가 새 요청을 후보 슬롯으로 보낸다.
+2. **전환 직후** — 공개 HTTPS 경로에서 슬롯과 API 응답을 확인한다. 검증에 실패하면 이전 슬롯으로 되돌리고 다시 확인한다.
+3. **배포 확정** — Gateway는 Jenkins에서 Swagger 실행까지 검증한다. 기존 Nginx 연결 처리가 끝나면 이미지 digest를 기록하고 이전 슬롯을 중지한다.
+
+> **슬롯 확인 GET**은 HTTP 200과 대상 슬롯 헤더가 함께 와야 통과한다.
+> 슬롯 헤더가 맞지 않거나 502·503·504 또는 일시적인 연결 오류가 발생하면 1초 간격으로 최대 15회 확인한다(첫 요청 포함).
+
+### 도메인 자동 배포가 멈췄을 때
+
+Jenkins가 대기를 끝내도 EC2에서는 배포가 진행 중일 수 있다. **Console Output**에서 기존 SSM 명령의 결과부터 확인한다.
+
+| 상태 | 다음 조치 |
+| --- | --- |
+| `unconfirmed` · 명령 ID 있음 | `main`이 같은 커밋이면 다시 빌드한다. `REDEPLOY_DEV`를 켜도 기존 명령의 결과만 조회한다. |
+| `unconfirmed` · 명령 ID가 `-` | 재실행을 멈춘다. SSM 기록에서 인스턴스·서비스·이미지 digest·제출 시각으로 원래 명령을 찾는다. |
+| `Failed` · `Cancelled` · `TimedOut` | 실패 원인을 해결한 뒤 같은 커밋을 다시 배포할 때만 다음 빌드에서 `REDEPLOY_DEV`를 켠다. |
+
+### 중단된 슬롯 전환 복구
+
+SSM 명령이 끝난 뒤 `erp-dev-release`에서 중단된 서비스(`SERVICE`)를 선택한다. `REVISION`은 비우고 아래 옵션 중 하나만 켠다.
+
+- **도메인** · `RECOVER_DOMAIN` — 확정 중이면 마무리하고, 준비·복원 중이면 이전 슬롯으로 되돌린다.
+- **Gateway** · `RECHECK_GATEWAY` — 검증 대기 중인 슬롯을 다시 확인하고 Swagger 검증을 이어간다.
+
+개발 서버는 한 번에 한 서비스만 전환한다. 다른 서비스가 전환 중이면 그 배포부터 확인한다.
+
+---
+
+**Wiki** · [Jenkins 메시지별 복구와 재시도](https://github.com/Hyundai-Autoever-4th-ERP/infra/wiki/jenkins-deployment-recovery) · [배포 판정과 Sales API 검증 범위](https://github.com/Hyundai-Autoever-4th-ERP/infra/wiki/service-rollback)
+
+**코드** · [공통 파이프라인](vars/erpService.groovy) · [수동 배포](Jenkinsfile.dev) · [SSM 배포 요청](resources/erp/deploy-dev.sh) · [EC2 배포](deploy/deploy-service.sh)
