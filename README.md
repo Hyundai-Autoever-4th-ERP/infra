@@ -2,7 +2,7 @@
 
 현대파츠 ERP의 API Gateway, 개발 서버 구성, Jenkins 공통 파이프라인을 관리하는 저장소입니다.
 
-[통합 Swagger](https://cog-erp.duckdns.org/swagger-ui/index.html) · [API 기본 주소](https://cog-erp.duckdns.org) · [Jenkins](https://cog-jenkins.duckdns.org/)
+[통합 Swagger](https://cog-erp.duckdns.org/swagger-ui/index.html) · [API 기본 주소](https://cog-erp.duckdns.org) · [Jenkins](https://cog-jenkins.duckdns.org/) · [Grafana](https://cog-monitor.duckdns.org/d/erp-dev)
 
 ## 개발 환경 아키텍처
 
@@ -55,7 +55,15 @@ flowchart LR
 
 부품을 내부에서 조회할 때는 검증된 사용자의 Bearer 토큰을 전달합니다. 알림 이벤트를 발신할 때는 호출 서비스의 이름이 `sub`에 담긴 발신용 토큰을 사용합니다. [서비스별 호출 경로와 권한](https://github.com/Hyundai-Autoever-4th-ERP/infra/wiki/service-architecture)
 
-Duck DNS의 A 레코드는 각 EC2의 고정 IP를 가리킵니다. 도메인 인증서는 각 서버의 기존 Certbot 타이머가 갱신합니다. Nginx 설정은 개발 EC2의 `/etc/nginx/conf.d/zz-cog-erp.conf`와 Jenkins EC2의 `/opt/erp-jenkins-edge/zz-cog-jenkins.conf`에 배치합니다. [도메인별 Nginx 설정](deploy/nginx)
+### 외부 접속 주소
+
+개발 EC2의 Nginx가 호스트 이름에 따라 요청을 API Gateway 또는 Grafana로 전달합니다. Jenkins는 별도 EC2에서 실행됩니다. DuckDNS에서 각 도메인은 해당 EC2의 고정 IP를 가리키며, 각 서버의 Certbot 타이머가 HTTPS 인증서를 갱신합니다.
+
+| 용도 | 도메인 | 서버의 Nginx 설정 |
+| --- | --- | --- |
+| ERP API · Swagger | [cog-erp.duckdns.org](https://cog-erp.duckdns.org/swagger-ui/index.html) | [`/etc/nginx/conf.d/zz-cog-erp.conf`](deploy/nginx/cog-erp.conf) |
+| Grafana | [cog-monitor.duckdns.org](https://cog-monitor.duckdns.org/d/erp-dev) | [`/etc/nginx/conf.d/zz-cog-monitor.conf`](monitoring/setup-https.sh) |
+| Jenkins | [cog-jenkins.duckdns.org](https://cog-jenkins.duckdns.org/) | [`/opt/erp-jenkins-edge/zz-cog-jenkins.conf`](deploy/nginx/cog-jenkins.conf) |
 
 - [Gateway 라우팅 설정](api-gateway/src/main/resources/application.yml)
 - [서비스별 네트워크 설정](compose.blue-green.yaml)
@@ -79,7 +87,13 @@ Gateway는 보호 경로에서 JWT를 검증한 뒤 사번으로 차단 키가 �
 
 ## 개발 서버 모니터링
 
-[Grafana 대시보드](https://cog-monitor.duckdns.org/d/erp-dev)에 로그인하면 포트 포워딩 없이 Gateway, Redis 차단 키 조회, 여섯 서비스의 상태를 볼 수 있습니다. [장애 확인 순서와 내부 Prometheus 접속 방법](monitoring/README.md)도 참고하세요. 특정 요청은 응답 헤더의 `X-Request-Id`로 Gateway 로그에서 찾을 수 있습니다.
+[현대파츠 ERP · 개발 서버](https://cog-monitor.duckdns.org/d/erp-dev)를 열고 개인 Grafana 계정으로 로그인합니다. 포트 포워딩은 필요 없습니다. 대시보드는 기본 15초 간격으로 갱신됩니다.
+
+1. **Gateway 지표 수집**이 정상인지 먼저 확인합니다. 수집이 끊기면 Redis 상태도 판단할 수 없습니다.
+2. **Redis 차단 키 조회**와 **공개 도메인 · 서비스 상태**에서 문제가 있는 구간을 찾습니다.
+3. Gateway를 거친 `/api/` 요청이 실패하면 응답 헤더의 `X-Request-Id`로 Gateway 로그를 검색합니다.
+
+Prometheus와 수집용 포트는 개발 EC2 내부에서만 접근할 수 있습니다. [계정 권한, 경보 기준과 운영자 점검 절차](monitoring/README.md)를 참고하세요.
 
 ## CI/CD
 
