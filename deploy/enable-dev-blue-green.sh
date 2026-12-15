@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Migrate the running single-container development stack, using its exact image pins.
+public_base=${ERP_SMOKE_BASE:-https://cog-erp.duckdns.org}
 set -Eeuo pipefail
 cd /opt/erp
 exec 9>.deploy.lock
@@ -45,7 +46,7 @@ for svc in "${legacy[@]}"; do
     echo "$budget" > "$backup/$name.min-available-mib"
 done
 # Capture the running Sales API contract before the legacy containers release their names.
-empty_sales=$(curl -fsS --max-time 15 https://3.35.239.80/docs/sales |
+empty_sales=$(curl -fsS --max-time 15 "$public_base/docs/sales" |
     python3 -c 'import json,sys; s=json.load(sys.stdin); assert s["openapi"] and isinstance(s["paths"],dict); print(str(not s["paths"]).lower())')
 migrating=false
 rollback() {
@@ -83,7 +84,7 @@ done
 cat "$backup/readiness.log"
 "$ready"
 for domain in "${domains[@]}"; do
-    header=$(curl -fsS --max-time 15 -D - -o /dev/null "https://3.35.239.80/docs/$domain" | tr -d '\r')
+    header=$(curl -fsS --max-time 15 -D - -o /dev/null "$public_base/docs/$domain" | tr -d '\r')
     grep -iqx "X-ERP-$domain-Slot: blue" <<<"$header"
     grep -iqx 'X-ERP-Gateway-Slot: blue' <<<"$header"
     ERP_EXPECT_EMPTY_SALES=$empty_sales ./check-dev-api.sh "erp-$domain"

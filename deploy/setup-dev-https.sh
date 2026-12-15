@@ -1,13 +1,17 @@
 #!/bin/sh
 set -eu
+if [ -f /etc/nginx/conf.d/zz-cog-erp.conf ]; then
+    echo "Domain already configured separately. Keep the current vhost and renewal timer." >&2
+    exit 1
+fi
 dnf install -y nginx >/dev/null
 mkdir -p /var/www/erp-acme/.well-known/acme-challenge
 cat > /etc/nginx/conf.d/erp-http.conf <<'EOF'
 server {
     listen 80;
-    server_name 3.35.239.80;
+    server_name cog-erp.duckdns.org;
     location ^~ /.well-known/acme-challenge/ { root /var/www/erp-acme; }
-    location / { return 308 https://3.35.239.80$request_uri; }
+    location / { return 308 https://cog-erp.duckdns.org$request_uri; }
 }
 EOF
 nginx -t
@@ -20,13 +24,13 @@ set -eu
 exec docker run --rm -v /etc/letsencrypt:/etc/letsencrypt -v /var/lib/letsencrypt:/var/lib/letsencrypt -v /var/www/erp-acme:/var/www/erp-acme certbot/certbot:v5.4.0 "$@"
 EOF
 chmod 755 /usr/local/sbin/erp-certbot
-/usr/local/sbin/erp-certbot certonly --keep-until-expiring --non-interactive --agree-tos --register-unsafely-without-email --preferred-profile shortlived --webroot -w /var/www/erp-acme --ip-address 3.35.239.80
+/usr/local/sbin/erp-certbot certonly --keep-until-expiring --non-interactive --agree-tos --register-unsafely-without-email --webroot -w /var/www/erp-acme -d cog-erp.duckdns.org
 cat >/etc/nginx/conf.d/erp-https.conf <<'EOF'
 server {
     listen 443 ssl;
-    server_name 3.35.239.80;
-    ssl_certificate /etc/letsencrypt/live/3.35.239.80/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/3.35.239.80/privkey.pem;
+    server_name cog-erp.duckdns.org;
+    ssl_certificate /etc/letsencrypt/live/cog-erp.duckdns.org/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/cog-erp.duckdns.org/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
     location ~ ^/(api|health|docs|swagger-ui|webjars/swagger-ui)/ {
         proxy_pass http://127.0.0.1:8080;

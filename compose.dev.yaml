@@ -10,6 +10,8 @@ services:
     image: ${GATEWAY_IMAGE:?Set GATEWAY_IMAGE}
     networks: [default, gateway-cache]
     environment:
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,prometheus
+      ERP_REDIS_PROBE_ENABLED: "true"
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: "6379"
       SPRING_DATA_REDIS_USERNAME: gateway
@@ -21,7 +23,7 @@ services:
       PROCUREMENT_SERVICE_URL: http://erp-procurement:8084
       SALES_SERVICE_URL: http://erp-sales:8085
       NOTIFICATION_SERVICE_URL: http://erp-notification:8086
-      ERP_FRONTEND_ORIGINS: ${ERP_FRONTEND_ORIGINS:-http://localhost:5173,http://localhost:3000},https://3.35.239.80,https://cog-erp.duckdns.org
+      ERP_FRONTEND_ORIGINS: ${ERP_FRONTEND_ORIGINS:-http://localhost:5173,http://localhost:3000},https://cog-erp.duckdns.org
     ports:
       - "${GATEWAY_BIND:-127.0.0.1}:8080:8080"
     logging: *dev-logging
@@ -95,6 +97,9 @@ services:
       - "127.0.0.1:8084:8084"
     environment:
       SPRING_SQL_INIT_MODE: "never"
+      NOTIFICATION_SERVICE_URL: http://erp-notification:8086
+      NOTIFICATION_OUTBOX_ENABLED: ${PROCUREMENT_NOTIFICATION_OUTBOX_ENABLED:-false}
+      NOTIFICATION_PUBLISHER_TOKEN: ${PROCUREMENT_NOTIFICATION_PUBLISHER_TOKEN:-}
       SPRING_DATASOURCE_URL: ${PROCUREMENT_DB_URL:?Set PROCUREMENT_DB_URL}
       SPRING_DATASOURCE_USERNAME: procurement_app
       SPRING_DATASOURCE_PASSWORD: ${PROCUREMENT_DB_PASSWORD:?Set PROCUREMENT_DB_PASSWORD}

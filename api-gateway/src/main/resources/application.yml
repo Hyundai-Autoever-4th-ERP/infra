@@ -24,6 +24,7 @@ spring:
                 allowed-origins: ${ERP_FRONTEND_ORIGINS:http://localhost:5173,http://localhost:3000}
                 allowed-methods: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS]
                 allowed-headers: [Authorization, Content-Type, Accept]
+                exposed-headers: [X-Request-Id]
                 allow-credentials: true
           routes:
             - id: auth-docs

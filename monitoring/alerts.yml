@@ -1,0 +1,23 @@
+groups:
+  - name: erp
+    rules:
+      - alert: GatewayMetricsUnavailable
+        expr: up{job="gateway"} == 0 or absent(up{job="gateway"})
+        for: 1m
+        annotations:
+          summary: "Gateway 지표 수집 중단. 현재 활성 슬롯과 내부 Nginx 경로 확인"
+      - alert: RedisBlocklistUnavailable
+        expr: erp_blocklist_available == 0 or (up{job="gateway"} == 1 unless on(job,instance) erp_blocklist_available)
+        for: 45s
+        annotations:
+          summary: "Gateway에서 Redis 차단 여부를 확인할 수 없음. Redis 연결과 전용 계정 권한 확인"
+      - alert: ServiceHealthUnavailable
+        expr: probe_success{job="service"} == 0 or up{job="service"} == 0
+        for: 1m
+        annotations:
+          summary: "{{ $labels.instance }} 상태 확인 실패. 해당 서비스 로그 및 공개 도메인 연결 확인"
+      - alert: GatewayServerErrors
+        expr: sum by (route) (increase(erp_gateway_response_seconds_count{status=~"5.."}[5m])) >= 3
+        for: 30s
+        annotations:
+          summary: "{{ $labels.route }} 경로에 5xx 오류 반복. 요청 ID로 오류 로그 확인"

@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-base=${ERP_SMOKE_BASE:-https://3.35.239.80}
+base=${ERP_SMOKE_BASE:-https://cog-erp.duckdns.org}
 domain=${1#erp-}
 tmp=$(mktemp)
 auth_header=$(mktemp)
@@ -13,6 +13,43 @@ fi
 
 trap 'rm -f "$tmp" "$auth_header"' EXIT
 
+# Curl in a container writes both JSON and status to stdout. Reject every non-200 response.
+require_200() {
+    python3 - "$tmp" <<'PYTHON'
+from pathlib import Path
+import sys
+file = Path(sys.argv[1])
+body, _, code = file.read_bytes().rpartition(b"\n")
+if code != b"200":
+    sys.exit("Internal API did not return HTTP 200")
+file.write_bytes(body)
+PYTHON
+}
+
+validate_page() {
+    python3 - "$tmp" "$1" <<'PYTHON'
+import json
+import sys
+with open(sys.argv[1]) as source:
+    body = json.load(source)
+domain = sys.argv[2]
+if not isinstance(body, dict):
+    sys.exit(f"{domain}: expected an object")
+# Only older procurement builds return an unwrapped page.
+if domain == "procurement" and not {"success", "data", "error"}.intersection(body):
+    data = body
+else:
+    if body.get("success") is not True or "error" not in body or body["error"] is not None:
+        sys.exit(f"{domain}: expected success=true and error=null")
+    data = body.get("data")
+if domain == "inventory":
+    if not isinstance(data, list):
+        sys.exit("inventory: expected a list at data")
+elif not isinstance(data, dict) or not isinstance(data.get("content"), list):
+    sys.exit(f"{domain}: expected a list at data.content")
+PYTHON
+}
+
 login() {
     credentials=${1:-/opt/erp/smoke-headers/auth-login.json}
     if [ ! -s "$credentials" ]; then
@@ -20,8 +57,9 @@ login() {
         return 1
     fi
     if [ -n "$candidate" ] && [ "$domain" = auth ]; then
-        docker exec -i "$router" curl -fsS --max-time 10 -H 'Content-Type: application/json' \
+        docker exec -i "$router" curl -fsS --max-time 10 -w '\n%{http_code}' -H 'Content-Type: application/json' \
             --data-binary @- "$candidate/api/auth/login" < "$credentials" > "$tmp" || return 1
+        require_200 || return 1
         code=200
     else
         code=$(curl -sS --max-time 10 -H 'Content-Type: application/json' \
@@ -123,35 +161,15 @@ PY
         else
             auth_file=$auth_header
         fi
-        docker exec -i "$router" curl -fsS --max-time 10 --header @- \
+        docker exec -i "$router" curl -fsS --max-time 10 -w '\n%{http_code}' --header @- \
             "$candidate$route$query" < "$auth_file" > "$tmp" || return 1
+        require_200 || return 1
         code=200
     else
         code=$(curl -sS --max-time 10 "$@" -o "$tmp" -w '%{http_code}' "$base$route$query") || return 1
     fi
     [ "$code" = 200 ] || { echo "$name: GET $route returned $code" >&2; return 1; }
-    python3 - "$tmp" "$name" <<'PY' || return 1
-import json
-import sys
-with open(sys.argv[1]) as source:
-    body = json.load(source)
-domain = sys.argv[2]
-wrapped_vendor = domain == "procurement" and isinstance(body, dict) and any(
-    key in body for key in ("success", "data", "error")
-)
-if wrapped_vendor and (body.get("success") is not True or "error" not in body or body["error"] is not None):
-    sys.exit("procurement: expected a successful vendor response")
-if domain == "inventory":
-    if not (isinstance(body, dict) and body.get("success") is True
-            and isinstance(body.get("data"), list) and "error" in body and body["error"] is None):
-        sys.exit("inventory: expected success=true, an array at data and error=null")
-elif domain in ("item", "notification", "sales") or wrapped_vendor:
-    data = body.get("data") if isinstance(body, dict) else None
-    if not isinstance(data, dict) or not isinstance(data.get("content"), list):
-        sys.exit(f"{sys.argv[2]}: expected a list at data.content")
-elif not isinstance(body, dict) or not isinstance(body.get("content"), list):
-    sys.exit("Expected a paginated response with a content list")
-PY
+    validate_page "$name" || return 1
     echo "$name: GET $route 200, list response verified"
 }
 
@@ -160,11 +178,12 @@ if [ "${2:-}" = item-peer ]; then
     login
     case "$3" in item-blue|item-green|erp-item) ;; *) exit 2 ;; esac
     case "$4" in
-        router) docker exec -i "$5" curl -fsS --max-time 10 --header @- "http://$3:8082/api/v1/items?size=1" < "$auth_header" > "$tmp" ;;
-        caller) docker run --rm -i --network "container:$5" --entrypoint curl "$6" -fsS --max-time 10 --header @- "http://$3:8082/api/v1/items?size=1" < "$auth_header" > "$tmp" ;;
+        router) docker exec -i "$5" curl -fsS --max-time 10 -w '\n%{http_code}' --header @- "http://$3:8082/api/v1/items?size=1" < "$auth_header" > "$tmp" ;;
+        caller) docker run --rm -i --network "container:$5" --entrypoint curl "$6" -fsS --max-time 10 -w '\n%{http_code}' --header @- "http://$3:8082/api/v1/items?size=1" < "$auth_header" > "$tmp" ;;
         *) exit 2 ;;
     esac
-    python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if isinstance(r.get("data",{}).get("content"),list) else 1)' "$tmp"
+    require_200
+    validate_page item
     exit
 fi
 if [ "$domain" = api-gateway ]; then

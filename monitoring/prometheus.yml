@@ -1,0 +1,33 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  scrape_timeout: 6s
+rule_files:
+  - alerts.yml
+scrape_configs:
+  - job_name: gateway
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["127.0.0.1:19091"]
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'erp_.*|process_cpu_usage|jvm_memory_used_bytes'
+        action: keep
+  - job_name: service
+    metrics_path: /probe
+    params:
+      module: [health]
+    static_configs:
+      - targets: [auth, item, inventory, procurement, sales, notification]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+      - source_labels: [__address__]
+        target_label: __param_target
+        replacement: 'https://cog-erp.duckdns.org/health/$1'
+      - target_label: __address__
+        replacement: '127.0.0.1:19115'
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'probe_success|probe_duration_seconds|probe_http_status_code|probe_ssl_earliest_cert_expiry'
+        action: keep

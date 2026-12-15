@@ -29,9 +29,9 @@ services:
   gateway:
     ports: !override ["127.0.0.1::8080", "127.0.0.1::18080"]
   gateway-blue:
-    environment: {ITEM_SERVICE_URL: "http://fixture"}
+    environment: {ITEM_SERVICE_URL: "http://fixture", ERP_REDIS_PROBE_INTERVAL: "1s"}
   gateway-green:
-    environment: {ITEM_SERVICE_URL: "http://fixture"}
+    environment: {ITEM_SERVICE_URL: "http://fixture", ERP_REDIS_PROBE_INTERVAL: "1s"}
   fixture:
     image: nginx@sha256:839a46320b970364a4b36235bc6460ebd59ef390e04aee23c55ade270301fc5c
     entrypoint: [sh, -ec]
@@ -73,9 +73,23 @@ wait_ready() {
         sleep 1
     done
 }
+check_probe() {
+    for addr in "$blue" "$green"; do
+        for attempt in $(seq 1 15); do
+            if curl -fsS --max-time 3 "http://$addr/actuator/prometheus" > "$tmp/metrics" &&
+                grep -Eq "^erp_blocklist_available $1(\.0)?$" "$tmp/metrics"; then break; fi
+            if [ "$attempt" = 15 ]; then
+                echo "Blocklist probe did not reach $1 on $addr" >&2
+                exit 1
+            fi
+            sleep 1
+        done
+    done
+}
 wait_ready "$blue"
 wait_ready "$green"
 check 204
+if [ "$version" = v2 ]; then check_probe 1; fi
 test "$(redis SET blocked:probe 1 EX 120)" = OK
 test "$(reader EXISTS blocked:probe)" = 1
 if [ "$version" = v2 ]; then
@@ -89,4 +103,12 @@ fi
 test "$(redis DEL blocked:probe)" = 1
 check 204
 compose stop redis
-if [ "$version" = v2 ]; then check 503 AUTH_UNAVAILABLE; else check 204; fi
+if [ "$version" = v2 ]; then
+    check 503 AUTH_UNAVAILABLE
+    check_probe 0
+    compose start redis
+    check_probe 1
+    check 204
+else
+    check 204
+fi

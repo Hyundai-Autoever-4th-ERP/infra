@@ -34,7 +34,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.server.calls.append(self.path)
             data = [] if self.path == ROUTES["inventory"] else {"content": []}
-            self.reply(json.dumps({"success": True, "error": None, "data": data}))
+            self.reply(json.dumps(getattr(self.server, "response", {"success": True, "error": None, "data": data})))
 
     def do_POST(self):
         self.reply(json.dumps({"employeeNumber": "tester", "role": "HQ_STAFF", "accessToken": "test"}))
@@ -65,6 +65,46 @@ class SalesSmoke(unittest.TestCase):
         env = dict(os.environ, ERP_SMOKE_BASE="http://127.0.0.1:%d" % self.server.server_port,
                    ERP_EXPECT_EMPTY_SALES=str(allow_empty).lower())
         return subprocess.run(["sh", str(self.script), domain], env=env, capture_output=True, text=True)
+
+    def test_page_contract(self):
+        page = {"content": []}
+        cases = [
+            ({"success": True, "error": None, "data": page}, True),
+            ({"success": False, "error": {"code": "FAILED"}, "data": page}, False),
+            ({"success": True, "error": {"code": "FAILED"}, "data": page}, False),
+            ({"success": True, "error": None, "data": {"content": None}}, False),
+            ({"success": True, "data": page}, False),
+            ({"data": page, "error": None}, False),
+        ]
+        for domain in ("item", "notification", "sales"):
+            for response, accepted in cases:
+                with self.subTest(domain=domain, response=response):
+                    self.server.response = response
+                    result = self.check("erp-" + domain, {ROUTES["sales"]: {"get": {}}})
+                    self.assertEqual(result.returncode == 0, accepted, result.stderr)
+
+    def test_item_peer_requires_200_and_success(self):
+        root = self.script.parent
+        docker = root / "docker"
+        docker.write_text(
+            "#!/bin/sh\n"
+            "cat > /dev/null\n"
+            "printf '%s\\n%s' \"$BODY\" \"$STATUS\"\n"
+        )
+        docker.chmod(0o755)
+        for mode in ("router", "caller"):
+            for status, success, accepted in (("200", True, True), ("200", False, False),
+                                              ("201", True, False), ("302", True, False)):
+                with self.subTest(mode=mode, status=status, success=success):
+                    env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
+                               ERP_SMOKE_BASE="http://127.0.0.1:%d" % self.server.server_port,
+                               BODY=json.dumps({"data": {"content": []}, "success": success, "error": None}),
+                               STATUS=status)
+                    result = subprocess.run(
+                        ["sh", str(self.script), "erp-item", "item-peer", "item-blue", mode, "other", "curl"],
+                        env=env, capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.returncode == 0, accepted, result.stderr)
 
     def test_gateway_checks_sales_list(self):
         result = self.check("api-gateway", {ROUTES["sales"]: {"get": {}}})
