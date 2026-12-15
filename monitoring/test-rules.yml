@@ -1,0 +1,23 @@
+rule_files:
+  - alerts.yml
+evaluation_interval: 15s
+tests:
+  - interval: 15s
+    input_series:
+      - series: 'up{job="gateway",instance="local"}'
+        values: '1+0x10'
+      - series: 'erp_blocklist_available{job="gateway",instance="local"}'
+        values: '1 0 0 0 0 1 1 1'
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: RedisBlocklistUnavailable
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: RedisBlocklistUnavailable
+        exp_alerts:
+          - exp_labels: {job: gateway, instance: local}
+            exp_annotations:
+              summary: "Gateway에서 Redis 차단 여부를 확인할 수 없음. Redis 연결과 전용 계정 권한 확인"
+      - eval_time: 75s
+        alertname: RedisBlocklistUnavailable
+        exp_alerts: []

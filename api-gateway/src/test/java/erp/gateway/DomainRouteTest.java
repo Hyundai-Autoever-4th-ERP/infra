@@ -62,6 +62,11 @@ class DomainRouteTest {
             HttpServer upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             upstream.createContext("/", exchange -> {
                 upstreamCalls.incrementAndGet();
+                String requestId = exchange.getRequestHeaders().getFirst("X-Request-Id");
+                if (requestId != null) {
+                    exchange.getResponseHeaders().set("X-Observed-Id", requestId);
+                    exchange.getResponseHeaders().set("X-Request-Id", requestId);
+                }
                 byte[] body = (domain + " " + exchange.getRequestURI()).getBytes(StandardCharsets.UTF_8);
                 exchange.sendResponseHeaders(200, body.length);
                 try (var output = exchange.getResponseBody()) {
@@ -73,6 +78,24 @@ class DomainRouteTest {
             properties.add(domain.toUpperCase(java.util.Locale.ROOT) + "_SERVICE_URL",
                     () -> "http://127.0.0.1:" + upstream.getAddress().getPort());
         }
+    }
+
+    @Test
+    void correlatesRequestsWithoutTrustingCallerIds(@LocalServerPort int port) throws Exception {
+        var client = HttpClient.newHttpClient();
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/notifications/stream"))
+                .header("X-Request-Id", "from-browser").GET();
+        var denied = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(401, denied.statusCode());
+        String deniedId = denied.headers().firstValue("X-Request-Id").orElseThrow();
+        assertTrue(deniedId.matches("[a-f0-9]{32}"));
+        var result = client.send(request.header("Authorization", "Bearer " + accessToken("B001", "ACTIVE"))
+                .build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, result.statusCode());
+        String forwardedId = result.headers().firstValue("X-Observed-Id").orElseThrow();
+        assertTrue(forwardedId.matches("[a-f0-9]{32}") && !forwardedId.equals(deniedId));
+        assertEquals(List.of(forwardedId), result.headers().allValues("X-Request-Id"));
+        assertEquals("no", result.headers().firstValue("X-Accel-Buffering").orElseThrow());
     }
 
     @ParameterizedTest

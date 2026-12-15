@@ -161,7 +161,8 @@ def probe(service, slot, public, allow_empty_sales=False):
     if public:
         header = f"X-ERP-{domain.title()}-Slot"
         path = "/swagger-ui/index.html" if service == "api-gateway" else f"/docs/{domain}"
-        wait_for_public_slot("https://3.35.239.80" + path, header, slot)
+        base = smoke_env.get("ERP_SMOKE_BASE") or "https://cog-erp.duckdns.org"
+        wait_for_public_slot(base.rstrip("/") + path, header, slot)
         run(check, service, env=smoke_env)
         if service == "erp-item":
             router = container(ROUTER)
