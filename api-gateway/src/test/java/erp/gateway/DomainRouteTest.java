@@ -16,21 +16,41 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import reactor.core.publisher.Mono;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.when;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class DomainRouteTest {
     private static final String TEST_SECRET = Base64.getEncoder().encodeToString(Jwts.SIG.HS256.key().build().getEncoded());
     private static final SecretKey SIGNING_KEY = io.jsonwebtoken.security.Keys.hmacShaKeyFor(TEST_SECRET.getBytes(StandardCharsets.UTF_8));
     private static final List<HttpServer> upstreams = new ArrayList<>();
+
+    // #52 추가: 테스트에는 실제 Redis가 없으므로 Mock으로 대체한다
+    // (Dockerfile 빌드 안의 check 단계에도 Redis가 없다)
+    @MockitoBean
+    ReactiveStringRedisTemplate redis;
+
+    // #52 추가: 기본은 "차단 안 됨". 각 테스트에서 필요할 때만 덮어쓴다
+    @BeforeEach
+    void notBlockedByDefault() {
+        when(redis.hasKey(anyString())).thenReturn(Mono.just(false));
+    }
 
     @DynamicPropertySource
     static void configureServices(DynamicPropertyRegistry properties) throws IOException {
@@ -136,5 +156,50 @@ class DomainRouteTest {
         var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
         assertEquals(200, response.statusCode());
         assertEquals(domain + " " + (path.startsWith("/health/") ? "/actuator/health" : path), response.body());
+    }
+
+    // #52 추가: 토큰을 받은 뒤 정지된 사용자(블록리스트에 있음)는 403
+    @Test
+    void rejectsUserOnBlocklist(@LocalServerPort int port) throws Exception {
+        when(redis.hasKey("blocked:B001")).thenReturn(Mono.just(true));
+        var response = callVendors(port, accessToken("B001", "ACTIVE"));
+        assertEquals(403, response.statusCode());
+        assertTrue(response.body().contains("ACCOUNT_SUSPENDED"));
+    }
+
+    // #52 추가: 정지 상태로 발급된 토큰은 Redis 조회 없이 403
+    @Test
+    void rejectsTokenIssuedWhileSuspended(@LocalServerPort int port) throws Exception {
+        var response = callVendors(port, accessToken("S001", "SUSPENDED"));
+        assertEquals(403, response.statusCode());
+    }
+
+    // #52 추가: 블록리스트에 없는 사용자는 통과
+    @Test
+    void passesUserNotOnBlocklist(@LocalServerPort int port) throws Exception {
+        var response = callVendors(port, accessToken("A001", "ACTIVE"));
+        assertEquals(200, response.statusCode());
+    }
+
+    // #52 추가: Redis 장애 시 fail-closed로 503
+    @Test
+    void failsClosedWhenRedisIsDown(@LocalServerPort int port) throws Exception {
+        when(redis.hasKey(anyString())).thenReturn(Mono.error(new RedisConnectionFailureException("down")));
+        var response = callVendors(port, accessToken("A001", "ACTIVE"));
+        assertEquals(503, response.statusCode());
+        assertTrue(response.body().contains("AUTH_UNAVAILABLE"));
+    }
+
+    // #52 추가: 테스트용 액세스 토큰 생성
+    private static String accessToken(String subject, String userStatus) {
+        return Jwts.builder().subject(subject).claim("tokenType", "ACCESS").claim("userStatus", userStatus)
+                .expiration(Date.from(Instant.now().plusSeconds(60))).signWith(SIGNING_KEY).compact();
+    }
+
+    // #52 추가: 보호 경로(/api/v1/vendors) 호출
+    private static HttpResponse<String> callVendors(int port, String token) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/vendors"))
+                .header("Authorization", "Bearer " + token).GET().build();
+        return HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
     }
 }

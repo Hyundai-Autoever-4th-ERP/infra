@@ -8,6 +8,12 @@ spring:
           no-cache: true
   application:
     name: api-gateway
+  # #52 추가: erp-auth와 같은 Redis에서 정지 사용자 블록리스트를 읽는다 (읽기 전용)
+  # 로컬 기본값. 개발 서버는 SPRING_DATA_REDIS_HOST/PORT/PASSWORD 환경변수로 덮어쓴다.
+  data:
+    redis:
+      host: localhost
+      port: 16379
   cloud:
     gateway:
       server:
@@ -145,3 +151,9 @@ spring:
                 - Method=GET,HEAD
               filters:
                 - SetPath=/actuator/health
+# #52 추가: Redis 장애는 요청 단계에서 503으로 처리하므로 헬스체크에서는 뺀다
+# (CI check-gateway.sh는 Redis 없이 게이트웨이를 띄워 health UP을 확인한다)
+management:
+  health:
+    redis:
+      enabled: false
