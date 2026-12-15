@@ -61,8 +61,9 @@ class DomainRouteTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/api/v1/vendors", "/api/v1/purchase-orders", "/api/inventory/stocks", "/api/v1/sales-orders",
-            "/api/v1/items", "/api/v1/locations/1", "/api/v1/notifications"})
+    @ValueSource(strings = {"/api/auth/login", "/api/auth/refresh", "/api/v1/vendors", "/api/v1/purchase-orders",
+            "/api/inventory/stocks", "/api/v1/sales-orders", "/api/v1/items",
+            "/api/v1/locations/1", "/api/v1/notifications"})
     void requiresLoginForProtectedRoutes(String path, @LocalServerPort int port) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).GET().build();
         var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
@@ -104,7 +105,18 @@ class DomainRouteTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"GET,/api/v1/items,item", "GET,/api/v1/notifications,notification",
+    @ValueSource(strings = {"/api/auth/login", "/api/auth/refresh"})
+    void forwardsPublicAuthRequestsWithoutAccessToken(String path, @LocalServerPort int port) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .POST(HttpRequest.BodyPublishers.noBody()).build();
+        var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode());
+        assertEquals("auth " + path, response.body());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"GET,/api/users/me,auth", "GET,/api/users,auth", "PATCH,/api/users/me/password,auth",
+            "POST,/api/auth/logout,auth", "GET,/api/v1/items,item", "GET,/api/v1/notifications,notification",
             "PATCH,/api/v1/notifications/1/read,notification"})
     void forwardsOnlyVerifiedAccessTokens(String method, String path, String domain,
                                           @LocalServerPort int port) throws Exception {
@@ -142,7 +154,6 @@ class DomainRouteTest {
 
     @ParameterizedTest
     @CsvSource({
-        "auth,/api/auth/login", "auth,/api/users/me/password",
         "auth,/health/auth", "item,/health/item", "inventory,/health/inventory",
         "procurement,/health/procurement", "sales,/health/sales", "notification,/health/notification"
     })

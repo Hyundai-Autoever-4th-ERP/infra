@@ -27,10 +27,17 @@ spring:
                 - Method=GET,HEAD
               filters:
                 - SetPath=/v3/api-docs
+            - id: auth-public
+              uri: ${AUTH_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/api/auth/login,/api/auth/refresh
+                - Method=POST
             - id: auth
               uri: ${AUTH_SERVICE_URL:http://localhost:8081}
               predicates:
                 - Path=/api/auth/**,/api/users/**
+              filters:
+                - AccessToken
             - id: auth-health
               uri: ${AUTH_SERVICE_URL:http://localhost:8081}
               predicates:
