@@ -17,7 +17,8 @@ flowchart TD
         host["호스트 Nginx"] --> gw["활성 Gateway"]
         gw -->|API 경로별 전달| router["공용 내부 Nginx · domain-router"]
         router --> auth["Auth · 인증"]
-        auth -.->|Auth 전용망 · 연결 준비| redis[("Redis · redis:6379")]
+        auth -->|토큰과 차단 키 관리| redis[("Redis · redis:6379")]
+        gw -->|차단 키 존재 여부 확인| redis
         router --> item["Item · 부품"]
         router --> inv["Inventory · 재고"]
         router --> proc["Procurement · 구매"]
@@ -59,9 +60,22 @@ Duck DNS의 A 레코드는 각 EC2의 고정 IP를 가리킵니다. 도메인 �
 - [Gateway 라우팅 설정](api-gateway/src/main/resources/application.yml)
 - [서비스별 네트워크 설정](compose.blue-green.yaml)
 
-### Auth 전용 Redis
+### 계정 정지와 Redis
 
-개발 서버의 Auth Blue·Green 슬롯은 같은 `redis:6379`에 연결합니다. Auth는 Refresh Token의 해시를 PostgreSQL의 `refresh_token` 테이블에 저장합니다. Redis는 Auth 전용 내부망에서만 접근할 수 있고, 데이터는 전용 볼륨에 보관합니다. 개발 서버의 `/opt/erp/.env`에 `AUTH_REDIS_PASSWORD`를 설정하면 Compose가 두 슬롯에 `SPRING_DATA_REDIS_HOST`, `SPRING_DATA_REDIS_PORT`, `SPRING_DATA_REDIS_PASSWORD`를 전달합니다.
+Auth는 계정을 정지할 때 `refresh:{사용자 ID}`에 저장한 리프레시 토큰 해시를 지우고 `blocked:{사번}` 키를 액세스 토큰 유효 시간(기본 10분)만큼 유지합니다. 정지를 해제하면 차단 키만 삭제합니다.
+
+Gateway는 보호 경로에서 JWT를 검증한 뒤 사번으로 차단 키가 있는지 확인합니다. 차단되면 `403 ACCOUNT_SUSPENDED`, Redis 연결 실패나 조회 시간 초과 시에는 `503 AUTH_UNAVAILABLE`을 반환합니다. 로그인과 재발급 POST 요청, 헬스체크는 이 검사를 거치지 않습니다.
+
+개발 서버에서는 Auth와 Gateway의 두 슬롯이 같은 Redis를 사용합니다. Gateway 전용 계정은 `blocked:*`에 대한 `EXISTS`만 허용합니다. [개발 서버의 네트워크와 권한 설정](https://github.com/Hyundai-Autoever-4th-ERP/infra/wiki/gateway-redis-acl)
+
+### 로컬에서 Auth와 Gateway 연결하기
+
+1. Auth와 Gateway를 실행할 두 터미널에 같은 로컬용 `JWT_SECRET`을 설정합니다.
+2. `erp-auth`에서 `docker compose up -d`로 DB와 Redis를 띄운 뒤 `./gradlew bootRun`으로 Auth를 시작합니다.
+3. `infra`에서 `docker compose up -d --build gateway`를 실행합니다. Gateway는 Auth의 Docker 네트워크에서 `redis:6379`로 연결하고, 호스트의 Auth는 기본값 `localhost:16379`를 사용합니다.
+4. `http://localhost:8080/health/auth`가 UP인지 확인하고 로그인한 뒤, 발급받은 토큰으로 보호 API를 호출해 Redis 연결도 확인합니다. 종료할 때는 `infra`에서 Gateway 컨테이너를 먼저 제거하고(`docker compose rm -sf gateway`), `erp-auth`에서 `docker compose down`을 실행합니다.
+
+기본 네트워크는 `erp-auth_default`입니다. Auth를 `docker compose -p my-auth up -d`로 실행했다면 Gateway를 시작할 때 `AUTH_REDIS_NETWORK=my-auth_default`를 설정합니다. Auth의 Redis 호스트 포트를 변경한 경우 호스트에서 실행하는 Auth의 `SPRING_DATA_REDIS_PORT`도 그 포트로 맞춥니다.
 
 ## CI/CD
 
