@@ -63,11 +63,29 @@ Prometheus가 [경보](alerts.yml)를 판정하면 [Alertmanager](alertmanager.y
 
 [운영 절차](https://github.com/Hyundai-Autoever-4th-ERP/infra/wiki/dev-operations)에서 디스크 확보, DB 복원과 경보 기준을 확인한다. [로그 수집](LOGS.md)은 허용한 필드만 저장한다. API 지연은 Gateway가 응답 헤더를 보낼 때까지의 시간이다. 최근 5분의 지연 구간별 요청 수로 p95와 p99를 추정한다. 표본이 적거나 10초를 넘긴 요청이 많을 때는 로그를 함께 확인한다.
 
-- 관리자 환경에서 AWS 서울 리전 계정과 두 호스트를 확인하고 `python3 monitoring/cloud-access.py`, `python3 monitoring/aws-alarms.py`로 권한과 경보를 미리 본다. 같은 명령에 각각 `--apply`를 붙이면 반영한다. CloudWatch는 EC2와 RDS를 외부에서 감시하고 EventBridge가 기존 SNS 주제로 장애와 해제 소식을 전달한다. 예약 종료에 따른 지표 누락은 장애로 처리하지 않는다.
+- 관리자 환경에서 먼저 `python3 monitoring/external-setup.py`로 서울 리전의 대상을 확인하고 `--apply`를 붙여 외부 감시를 시작한다. `/erp/monitoring/external-watch`에 결과가 들어온 뒤 `cloud-access.py`와 `aws-alarms.py`를 같은 방식으로 적용한다. EC2가 기동한 후에만 예기치 않은 정지를 알린다. 매일 21시에는 감시를 초기화한다. 시작과 종료 일정은 변경하지 않는다.
 - Jenkins EC2의 `/opt/erp/monitoring`에 `jenkins-metrics.py`를 복사한다. `jenkins-metrics.service`와 `jenkins-metrics.timer`를 `/etc/systemd/system`에 설치하고 `systemctl daemon-reload && systemctl enable --now jenkins-metrics.timer`를 실행한다. 1분마다 최근 완료된 빌드의 결과와 소요 시간, 서버 자원 수치만 Parameter Store의 `/erp/monitoring/jenkins`에 기록한다.
 - 개발 EC2의 `/etc/erp-jenkins-instance`에는 Jenkins 인스턴스 ID 한 줄을 넣는다. 아래 설치 절차에서 `cloud-metrics.timer`와 로그 수집기를 함께 시작한다. Node Exporter는 루트 디스크와 같은 파일시스템의 전용 폴더를 읽고 cAdvisor는 시스템의 cgroup을 읽는다. 두 컨테이너에는 Docker 소켓을 연결하지 않는다.
 - `deploy/erp-dev-image-cleanup.{service,timer}`를 개발 EC2의 `/etc/systemd/system`에 설치한다. `/opt/erp`에서 `. ./registry.env && python3 list-old-images.py "$DEV_ECR_REGISTRY"`로 대상을 검토하고 `systemctl daemon-reload && systemctl enable --now erp-dev-image-cleanup.timer`를 실행한다.
-- 자동 백업 최초 전환 후에는 DB가 사용 가능한 상태이고 부팅 후 1시간이 지난 경우에만 백업 상태를 검사한다. 완료한 자동 스냅샷이 30시간 넘게 없거나 최신 복구 가능 시각이 한 시간 이상 지연되면 경보를 보낸다. 개발 EC2가 정지한 동안에는 백업 상태 지표도 갱신되지 않는다.
+- 개발 서버에서 `cloud-install.sh`를 실행하면 클라우드 지표, DB 세션, 업무 조회, 모니터링 자체 점검, Redis 수집을 위한 타이머를 등록한다. 먼저 아래 전용 계정 파일과 DB 인증서, 로그 수집기를 준비한다. 서비스별 최대 연결은 6개, 최소 유휴는 2개다. DB 세션 수집기는 각 DB에 한 번씩 순서대로 연결하며 자기 자신을 집계에서 제외한다.
+- 외부 감시에서 완료된 자동 스냅샷이 30시간을 넘기거나 복원 가능 시각이 1시간 이상 뒤처진 경우를 감지한다. 예약 중지나 기동 유예 동안에는 새 백업 판정을 내리지 않는다. Grafana에서 마지막 검사 시각과 현재 상태를 함께 확인한다.
+- 관리 환경에서 `python3 monitoring/restore-check.py --install`로 월만 입력받는 전용 SSM 문서를 등록한다. `python3 monitoring/restore-setup.py`로 확인한 후 `--apply`를 붙여 복원 일정과 정리 전용 일정을 설치한다. 2027년 1월부터 한국 시간 10~16시대에 서버와 DB가 준비되면 한 달에 한 번 비공개 임시 DB에 복원한다. 서비스별 테이블 읽기와 임시 DB 삭제를 확인한다. 상태는 `/erp/monitoring/restore-drill`에서 확인한다.
+
+## 메일이 왔을 때
+
+| 증상 | 우선 확인할 곳 |
+| --- | --- |
+| 업무 점검 두 번 연속 실패 | API 화면의 실패 항목과 로그인 보류 여부. 계정 오류를 해소한 뒤 해당 계정 파일을 갱신한다. |
+| API가 느림 | 5분간 요청이 100건 이상인 경로에서 p95가 1초 또는 p99가 2.5초를 넘은 상태가 3분간 지속됐는지 확인한다. |
+| Redis 경보 | 메모리와 연결 수가 상한의 80% 이상인지, 쓰기 거부 오류가 발생했는지 확인한다. |
+| 외부 점검 결과가 없음 | Lambda 실행 기록과 CloudWatch의 `ERPDev-ExternalWatch` 경보를 확인한다. |
+| 정기 복원 실패 | 임시 DB가 삭제됐는지 확인한다. 소유권이 충돌하면 임의로 삭제하지 않고 버전과 태그를 대조한다. |
+
+## 사용료와 이미지
+
+관리 환경에서 승인된 수신 주소를 `ERP_BUDGET_EMAIL`에 설정하고 `python3 monitoring/cost-budget.py`로 확인한다. `--apply`는 확인된 수신자가 일치할 때만 계정 전체의 크레딧 적용 전 월 80달러 예산을 생성한다. 64달러와 80달러를 초과하면 메일을 보낸다. 자동 중지 동작은 없다.
+
+개발 EC2에서 `python3 /opt/erp/ecr-retention.py --export-pins`로 현재 배포와 복구에 필요한 이미지 식별자를 수집한다. 15분 안에 관리자 환경에서 `python3 deploy/ecr-retention.py --pins <파일>`로 정리 후보를 조회한다. 태그가 있거나 최근 31일 안에 올리거나 가져온 이미지, 여러 플랫폼을 묶는 이미지가 참조하는 파일과 복구용 이미지는 보호한다. 배포 정보가 불완전하면 해당 서비스는 보류한다. 이 명령은 삭제하지 않는다.
 
 ## 배포 후 사용자 검증
 
