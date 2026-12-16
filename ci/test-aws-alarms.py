@@ -42,13 +42,16 @@ class AlarmTest(unittest.TestCase):
             alarms.provision(70, apply)
 
     def test_five_minutes_except_backup_and_missing_data(self):
-        self.assertEqual(len(self.configs), 9)
+        self.assertEqual(len(self.configs), 10)
         for name, item in self.configs.items():
-            self.assertEqual(item["TreatMissingData"], "notBreaching")
+            missing = {"ERPDev-BackupStale": "ignore", "ERPDev-ExternalWatch": "breaching"}
+            self.assertEqual(item["TreatMissingData"], missing.get(name, "notBreaching"))
             self.assertEqual(item["DatapointsToAlarm"], item["EvaluationPeriods"])
             duration = 60 if name == "ERPDev-BackupStale" else 300
             self.assertEqual(item["Period"] * item["EvaluationPeriods"], duration)
-            if item["Namespace"] == "AWS/EC2":
+            if name == "ERPDev-ExternalWatch":
+                self.assertEqual(item["Dimensions"], [])
+            elif item["Namespace"] == "AWS/EC2":
                 self.assertIn(item["Dimensions"][0]["Value"], HOSTS.values())
             else:
                 self.assertEqual(item["Dimensions"], [dict(Name="DBInstanceIdentifier", Value=alarms.DB)])
@@ -82,10 +85,10 @@ class AlarmTest(unittest.TestCase):
         self.run_plan(False)
         self.assertEqual(self.writes, [])
         self.run_plan(True)
-        expected = ["create-role", "put-role-policy"] + ["put-rule", "put-targets"] * 2 + ["put-metric-alarm"] * 9
+        expected = ["create-role", "put-role-policy"] + ["put-rule", "put-targets"] * 2 + ["put-metric-alarm"] * 10
         self.assertEqual([command for _, command, _ in self.writes], expected)
         self.assertFalse(any(service == "sns" for service, _, _ in self.writes))
-        self.assertEqual([json.loads(args[-1]) for _, _, args in self.writes[-9:]], list(self.configs.values()))
+        self.assertEqual([json.loads(args[-1]) for _, _, args in self.writes[-10:]], list(self.configs.values()))
 
     def test_foreign_action_aborts_before_mutations(self):
         self.existing["MetricAlarms"].append(dict(self.configs["ERPDev-RDS-CPU"], OKActions=["someone-else"]))

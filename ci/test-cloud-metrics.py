@@ -30,15 +30,17 @@ class Collectors(unittest.TestCase):
         with self.assertRaises(ValueError):
             metrics.metric("bogus", float("nan"))
 
-    def test_latest_recovery_point_and_completed_backup_required(self):
-        db = dict(BackupRetentionPeriod=3, LatestRestorableTime="2026-12-16T12:00:00+00:00")
-        now = metrics.epoch(db["LatestRestorableTime"])
-        recent = [dict(SnapshotCreateTime="2026-12-16T10:50:00Z")]
-        self.assertFalse(metrics.stale_backup(db, recent, now))
-        self.assertTrue(metrics.stale_backup(db, recent, now + 3601))
-        self.assertTrue(metrics.stale_backup(db, [], now))
-        self.assertTrue(metrics.stale_backup(db, [dict(SnapshotCreateTime="2026-12-14T01:00:00Z")], now))
-        self.assertTrue(metrics.stale_backup(dict(BackupRetentionPeriod=0), recent, now))
+    def test_backup_state_is_never_green_when_not_checked(self):
+        snapshot = dict(last=1000, checks={"backup":"pending"})
+        self.assertIn("erp_rds_backup_status 1.0", list(metrics.external(snapshot, 1100)))
+        self.assertFalse(any("backup_stale" in v for v in metrics.external(snapshot, 1100)))
+        snapshot.update(backup_checked_at=999, checks={"backup":"ok","jenkins":"running"})
+        for now, code in ((1100, 2), (1250, 0)):
+            rows = list(metrics.external(snapshot, now))
+            self.assertIn(f"erp_rds_backup_status {code}.0", rows)
+            self.assertIn("erp_rds_backup_checked_timestamp_seconds 999.0", rows)
+        snapshot["checks"]["backup"]="stale"
+        self.assertIn("erp_rds_backup_stale 1.0", list(metrics.external(snapshot, 1050)))
 
     def test_dashboard_navigation(self):
         dashboards = [json.loads(f.read_text()) for f in (source / "dashboards").glob("*.json")]

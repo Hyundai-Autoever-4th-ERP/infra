@@ -105,3 +105,13 @@ groups:
         for: 5m
         annotations:
           summary: "인프라 지표 누락. 수집기와 cloud-metrics.service 확인"
+      - alert: DatabaseSessionsMissing
+        expr: absent(erp_db_sessions_timestamp_seconds) or time() - erp_db_sessions_timestamp_seconds > 240
+        for: 3m
+        annotations:
+          summary: "DB 연결 수집 지연. db-sessions.service와 RDS 연결 확인"
+      - alert: ExternalReportMissing
+        expr: absent(erp_external_timestamp_seconds) or time() - erp_external_timestamp_seconds > 240
+        for: 2m
+        annotations:
+          summary: "외부 감시 결과 수신 중단. EventBridge와 Lambda의 최근 실행 기록 확인"
