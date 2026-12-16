@@ -9,7 +9,7 @@ import reactor.core.publisher.Mono;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
-// Item과 Notification의 내부 서비스 주소는 유지하고 통합 OpenAPI에 공개 경로만 표시한다.
+// 내부 서비스 주소는 유지하고 통합 OpenAPI에 공개 경로만 표시한다.
 @Component
 public class PublicApiDocsGatewayFilterFactory extends AbstractGatewayFilterFactory<Object> {
     private final ModifyResponseBodyGatewayFilterFactory modifyResponse;
@@ -35,7 +35,7 @@ public class PublicApiDocsGatewayFilterFactory extends AbstractGatewayFilterFact
                     if (spec instanceof ObjectNode document && document.get("paths") instanceof ObjectNode paths) {
                         var published = mapper.createObjectNode();
                         paths.properties().forEach(entry -> {
-                            String path = entry.getKey().replaceFirst("^/api/v1/(items|notifications)(?=/|$)", "/api/$1");
+                            String path = PublicApiPaths.publish(entry.getKey());
                             published.set(path, entry.getValue());
                         });
                         document.set("paths", published);

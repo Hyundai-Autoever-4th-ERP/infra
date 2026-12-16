@@ -25,16 +25,16 @@ SwaggerUIBundle({
       }
       if (domain?.url === '/docs/procurement') {
         for (const [path, summary] of Object.entries({
-          '/api/v1/vendors': '공급사 목록',
-          '/api/v1/vendors/{code}': '공급사 상세'
+          '/api/vendors': '공급사 목록',
+          '/api/vendors/{code}': '공급사 상세'
         })) {
           const operation = spec.paths?.[path]?.get;
           if (operation) operation.summary ||= summary;
         }
       }
       const protectedPath = {
-        '/docs/procurement': /^\/api\/v1\/(vendors|purchase-orders)(\/|$)/,
-        '/docs/sales': /^\/api\/v1\/sales-orders(\/|$)/,
+        '/docs/procurement': /^\/api\/(?:v1\/)?(vendors|purchase-orders)(\/|$)/,
+        '/docs/sales': /^\/api\/(?:v1\/)?sales-orders(\/|$)/,
         '/docs/inventory': /^\/api\/inventory(\/|$)/
       }[domain?.url];
       if (protectedPath) {

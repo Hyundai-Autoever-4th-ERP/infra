@@ -180,12 +180,12 @@ check_domain() {
     public_route=
     query='?size=1'
     case "$name" in
-        procurement) route=/api/v1/vendors ;;
+        procurement) route=/api/v1/vendors; public_route=/api/vendors ;;
         item) route=/api/v1/items; public_route=/api/items ;;
         notification) route=/api/v1/notifications; public_route=/api/notifications ;;
         auth) route=/api/auth/login; method=post ;;
         inventory) route=/api/inventory/warehouses; query= ;;
-        sales) route=/api/v1/sales-orders; query='?size=10' ;;
+        sales) route=/api/v1/sales-orders; public_route=/api/sales-orders; query='?size=10' ;;
         *) echo "Unknown domain: $name" >&2; return 1 ;;
     esac
     if [ -n "$candidate" ]; then

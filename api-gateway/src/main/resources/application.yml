@@ -101,12 +101,14 @@ spring:
                 - Method=GET,HEAD
               filters:
                 - SetPath=/v3/api-docs
+                - PublicApiDocs
             - id: procurement
               uri: ${PROCUREMENT_SERVICE_URL:http://localhost:8084}
               predicates:
-                - Path=/api/v1/vendors/**,/api/v1/purchase-orders/**
+                - Path=/api/vendors/**,/api/purchase-orders/**,/api/v1/vendors/**,/api/v1/purchase-orders/**
               filters:
                 - AccessToken
+                - RewritePath=^/api/(vendors|purchase-orders)(?=/|$), /api/v1/$1
             - id: procurement-health
               uri: ${PROCUREMENT_SERVICE_URL:http://localhost:8084}
               predicates:
@@ -121,12 +123,14 @@ spring:
                 - Method=GET,HEAD
               filters:
                 - SetPath=/v3/api-docs
+                - PublicApiDocs
             - id: sales
               uri: ${SALES_SERVICE_URL:http://localhost:8085}
               predicates:
-                - Path=/api/v1/sales-orders/**
+                - Path=/api/sales-orders/**,/api/v1/sales-orders/**
               filters:
                 - AccessToken
+                - RewritePath=^/api/sales-orders(?=/|$), /api/v1/sales-orders
             - id: sales-health
               uri: ${SALES_SERVICE_URL:http://localhost:8085}
               predicates:

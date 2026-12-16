@@ -4,7 +4,9 @@ const assert = require('node:assert/strict');
 const base = process.env.DEV_GATEWAY_URL || 'https://cog-erp.duckdns.org';
 const rollback = process.env.ERP_SWAGGER_ROLLBACK === 'true';
 const lists = [
-  { docs: '/docs/procurement', path: '/api/v1/vendors' },
+  { docs: '/docs/procurement', path: '/api/vendors', legacy: '/api/v1/vendors' },
+  { docs: '/docs/procurement', path: '/api/purchase-orders', legacy: '/api/v1/purchase-orders' },
+  { docs: '/docs/sales', path: '/api/sales-orders', legacy: '/api/v1/sales-orders' },
   { docs: '/docs/item', path: '/api/items', legacy: '/api/v1/items' },
   { docs: '/docs/notification', path: '/api/notifications', legacy: '/api/v1/notifications' },
 ];
@@ -93,7 +95,7 @@ async function checkSwagger() {
           console.error(list.docs, error.message);
           // A failing browser or unavailable service cannot establish a Gateway regression.
           assert.ok(browser.isConnected() && !page.isClosed());
-          const direct = await page.request.get(base + (list.legacy ?? list.path) + '?size=1', {
+          const direct = await page.request.get(base + list.legacy + (list.docs === '/docs/sales' ? '?size=10' : '?size=1'), {
             headers: { Authorization: 'Bearer ' + token },
             maxRedirects: 0,
             timeout: 10000,

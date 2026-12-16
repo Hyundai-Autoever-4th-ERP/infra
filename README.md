@@ -30,7 +30,17 @@ flowchart TD
 
 로그인 요청은 Gateway와 내부 Nginx를 거쳐 Auth로 갑니다. 로그인 후 부품 목록(`GET /api/items`)을 열면 Gateway가 토큰을 검증하고 Item이 조회 권한을 확인한 뒤 부품 DB에서 목록을 읽습니다.
 
-통합 Swagger에서 부품은 `/api/items`, 알림은 `/api/notifications`로 호출합니다. Gateway는 서비스로 전달할 때만 `/api/v1/items`, `/api/v1/notifications`로 변환합니다. 기존 클라이언트도 이전 주소를 계속 사용할 수 있습니다. 내부 알림 발송 경로는 Gateway에 공개하지 않습니다.
+통합 Swagger에서는 아래 공개 주소로 요청합니다. Gateway가 인증 후 각 서비스의 기존 주소로 전달하므로 기존 클라이언트는 계속 `/api/v1/...`을 사용할 수 있습니다. 등록 응답의 `Location`도 요청한 주소 형식을 따릅니다.
+
+| 기능 | 통합 Swagger | 기존 클라이언트와 내부 서비스 |
+| --- | --- | --- |
+| 구매 공급사 | `/api/vendors` | `/api/v1/vendors` |
+| 구매 발주 | `/api/purchase-orders` | `/api/v1/purchase-orders` |
+| 판매 주문 | `/api/sales-orders` | `/api/v1/sales-orders` |
+| 부품 | `/api/items` | `/api/v1/items` |
+| 알림 | `/api/notifications` | `/api/v1/notifications` |
+
+내부 알림 발송 경로는 Gateway에 공개하지 않습니다.
 
 ### 서비스 간 내부 호출
 

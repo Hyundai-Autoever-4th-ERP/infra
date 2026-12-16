@@ -70,21 +70,29 @@ class DomainRouteTest {
                     exchange.getResponseHeaders().set("X-Request-Id", requestId);
                 }
                 String path = exchange.getRequestURI().getPath();
-                if (path.equals("/api/v1/items") && exchange.getRequestMethod().equals("POST")) {
-                    exchange.getResponseHeaders().set("Location", "/api/v1/items/A%2BB");
+                if (path.startsWith("/api/v1/") && exchange.getRequestMethod().equals("POST")) {
+                    exchange.getResponseHeaders().set("Location", path.replaceFirst("/drafts$", "") + "/A%2BB");
                 }
                 String result = domain + " " + exchange.getRequestURI();
-                if (path.equals("/v3/api-docs") && (domain.equals("item") || domain.equals("notification"))) {
+                String resource = switch (domain) {
+                    case "item", "notification" -> domain + "s";
+                    case "procurement" -> "vendors";
+                    case "sales" -> "sales-orders";
+                    default -> null;
+                };
+                if (path.equals("/v3/api-docs") && resource != null) {
                     exchange.getResponseHeaders().set("Content-Type", "application/json");
-                    String resource = domain.equals("item") ? "items" : "notifications";
                     result = """
                             {"openapi":"3.0.1","paths":{
                               "/api/v1/%1$s":{"get":{"summary":"목록","security":[{"bearerAuth":[]}]}},
                               "/api/v1/%1$s/{id}":{"patch":{}},
                               "/api/v1/%1$s-extra":{},
+                              %2$s
                               "/internal/notifications/events":{"post":{}}
                             }}
-                            """.formatted(resource);
+                            """.formatted(resource, domain.equals("procurement")
+                            ? "\"/api/v1/purchase-orders/{id}/receive\":{\"post\":{}},"
+                            : "");
                 }
                 byte[] body = result.getBytes(StandardCharsets.UTF_8);
                 exchange.sendResponseHeaders(200, body.length);
@@ -143,7 +151,7 @@ class DomainRouteTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"auth", "inventory", "procurement", "sales"})
+    @ValueSource(strings = {"auth", "inventory"})
     void servesDomainSpec(String domain, @LocalServerPort int port) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/docs/" + domain)).GET().build();
         var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
@@ -152,23 +160,31 @@ class DomainRouteTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"item", "notification"})
-    void publishesOnlyUnversionedPathsForSwagger(String domain, @LocalServerPort int port) throws Exception {
+    @CsvSource({"item,items", "notification,notifications", "procurement,vendors", "sales,sales-orders"})
+    void publishesOnlyUnversionedPathsForSwagger(String domain, String resource, @LocalServerPort int port) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/docs/" + domain)).GET().build();
         var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
         assertEquals(200, response.statusCode());
         var paths = JsonMapper.builder().build().readTree(response.body()).get("paths");
-        String path = "/api/" + domain + "s";
-        assertEquals(4, paths.size());
+        String path = "/api/" + resource;
+        if (domain.equals("procurement")) {
+            assertTrue(paths.get("/api/purchase-orders/{id}/receive").has("post"));
+            assertEquals(5, paths.size());
+        } else {
+            assertEquals(4, paths.size());
+        }
         assertEquals("목록", paths.get(path).at("/get/summary").asString());
         assertTrue(paths.get(path).at("/get/security/0").has("bearerAuth"));
         assertTrue(paths.get(path + "/{id}").has("patch"));
-        assertTrue(paths.has("/api/v1/" + domain + "s-extra"));
+        assertTrue(paths.has("/api/v1/" + resource + "-extra"));
         assertTrue(paths.get("/internal/notifications/events").has("post"));
     }
 
     @ParameterizedTest
     @CsvSource({"GET,/api/items?skus=A%2BB&size=1,item", "PUT,/api/items/A%2BB/unit-conversions,item",
+            "GET,/api/vendors?keyword=A%2BB&size=1,procurement", "GET,/api/purchase-orders,procurement",
+            "POST,/api/purchase-orders/PO-001/receive,procurement", "GET,/api/sales-orders,sales",
+            "POST,/api/sales-orders/SO-001/approve,sales",
             "GET,/api/notifications/admin,notification", "PATCH,/api/notifications/1/read,notification"})
     void forwardsNewPathsAfterAuthentication(String method, String path, String domain,
                                             @LocalServerPort int port) throws Exception {
@@ -185,13 +201,22 @@ class DomainRouteTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/api/items", "/api/v1/items"})
-    void returnsItemLocationInTheRequestedFormat(String path, @LocalServerPort int port) throws Exception {
+    @ValueSource(strings = {"/api/items", "/api/v1/items", "/api/vendors", "/api/v1/vendors",
+            "/api/purchase-orders", "/api/v1/purchase-orders", "/api/sales-orders", "/api/v1/sales-orders",
+            "/api/sales-orders/drafts", "/api/v1/sales-orders/drafts"})
+    void returnsLocationInTheRequestedFormat(String path, @LocalServerPort int port) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
                 .header("Authorization", "Bearer " + accessToken("A001", "ACTIVE"))
                 .POST(HttpRequest.BodyPublishers.noBody()).build();
         var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
-        assertEquals(path + "/A%2BB", response.headers().firstValue("Location").orElseThrow());
+        assertEquals(path.replaceFirst("/drafts$", "") + "/A%2BB", response.headers().firstValue("Location").orElseThrow());
+    }
+
+    @Test
+    void leavesUnrelatedLocationsUnchanged() {
+        for (String location : List.of("/api/v1/vendors-extra/1", "/api/v1/items/1", "https://other.example/api/v1/vendors/1")) {
+            assertEquals(location, PublicApiPaths.location("/api/vendors", location));
+        }
     }
 
     @ParameterizedTest

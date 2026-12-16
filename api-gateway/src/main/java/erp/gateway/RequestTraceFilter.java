@@ -44,11 +44,11 @@ class RequestTraceFilter implements WebFilter {
             if (path.equals("/api/notifications/stream") || path.equals("/api/v1/notifications/stream")) {
                 response.getHeaders().set("X-Accel-Buffering", "no");
             }
-            // 부품 등록 응답의 Location도 호출자가 사용한 공개 경로를 따른다.
-            if (path.equals("/api/items")) {
-                String location = response.getHeaders().getFirst("Location");
-                if (location != null) {
-                    response.getHeaders().set("Location", location.replaceFirst("^/api/v1/items/", "/api/items/"));
+            String location = response.getHeaders().getFirst("Location");
+            if (location != null) {
+                String published = PublicApiPaths.location(path, location);
+                if (!published.equals(location)) {
+                    response.getHeaders().set("Location", published);
                 }
             }
             Route route = traced.getAttribute(ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR);
