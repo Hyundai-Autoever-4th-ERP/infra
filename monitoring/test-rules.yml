@@ -218,3 +218,95 @@ tests:
       - eval_time: 7m
         alertname: DiskSpaceCritical
         exp_alerts: []
+  - name: admin list fails twice and recovers
+    interval: 1m
+    input_series:
+      - series: 'erp_business_probe_consecutive_failures{check="users"}'
+        values: '0 1 2 0'
+    alert_rule_test:
+      - {alertname: BusinessApiFailed, eval_time: 1m, exp_alerts: []}
+      - alertname: BusinessApiFailed
+        eval_time: 2m
+        exp_alerts:
+          - exp_labels: {check: users}
+            exp_annotations:
+              summary: "업무 점검 users 연속 2회 이상 실패. 로그인 보류 상태와 해당 API 응답 확인"
+      - {alertname: BusinessApiFailed, eval_time: 3m, exp_alerts: []}
+  - name: Jenkins stopped and running with stale telemetry
+    interval: 1m
+    input_series:
+      - series: 'erp_jenkins_running'
+        values: '0 0 0 0 1 1 1 1'
+      - series: 'erp_collector_ok{source="pull_jenkins"}'
+        values: '0+0x8'
+    alert_rule_test:
+      - {alertname: JenkinsTelemetryLost, eval_time: 3m, exp_alerts: []}
+      - alertname: JenkinsTelemetryLost
+        eval_time: 7m
+        exp_alerts:
+          - exp_annotations:
+              summary: "Jenkins는 실행 중이지만 지표가 누락됨. jenkins-metrics.timer와 SSM 게시 권한 확인"
+  - name: severity changes at seven days
+    interval: 1m
+    input_series:
+      - series: 'erp_tls_expiry_timestamp_seconds{domain="fixture"}'
+        values: '604980+0x8'
+    alert_rule_test:
+      - alertname: TlsCertificateWarning
+        eval_time: 2m
+        exp_alerts:
+          - exp_labels: {domain: fixture}
+            exp_annotations:
+              summary: "fixture 인증서 만료까지 14일 이하. 갱신 일정 확인"
+      - {alertname: TlsCertificateWarning, eval_time: 5m, exp_alerts: []}
+      - alertname: TlsCertificateCritical
+        eval_time: 5m
+        exp_alerts:
+          - exp_labels: {domain: fixture}
+            exp_annotations:
+              summary: "fixture 인증서 만료까지 7일 이하 또는 HTTPS 확인 실패. 인증서와 DNS 확인"
+  - name: minimum request count and sustained tail latency
+    interval: 1m
+    input_series:
+      - series: 'erp_gateway_response_seconds_count{route="slow"}'
+        values: '0+60x10'
+      - series: 'erp_gateway_response_seconds_bucket{route="slow",le="1.0"}'
+        values: '0+0x10'
+      - series: 'erp_gateway_response_seconds_bucket{route="slow",le="2.5"}'
+        values: '0+60x10'
+      - series: 'erp_gateway_response_seconds_bucket{route="slow",le="+Inf"}'
+        values: '0+60x10'
+      - series: 'erp_gateway_response_seconds_count{route="sparse"}'
+        values: '0+3x10'
+      - series: 'erp_gateway_response_seconds_bucket{route="sparse",le="2.5"}'
+        values: '0+0x10'
+      - series: 'erp_gateway_response_seconds_bucket{route="sparse",le="5.0"}'
+        values: '0+3x10'
+      - series: 'erp_gateway_response_seconds_bucket{route="sparse",le="+Inf"}'
+        values: '0+3x10'
+    alert_rule_test:
+      - {alertname: ApiLatencyHigh, eval_time: 3m, exp_alerts: []}
+      - alertname: ApiLatencyHigh
+        eval_time: 8m
+        exp_alerts:
+          - exp_labels: {route: slow}
+            exp_annotations:
+              summary: "slow 응답 지연. 최근 5분 100건 이상에서 p95 1초 또는 p99 2.5초 초과가 3분 지속"
+  - name: noeviction and memory pressure
+    interval: 1m
+    input_series:
+      - series: 'erp_redis_oom_errors_total'
+        values: '0 0 1 1 1 1 1 1'
+      - series: 'erp_redis_memory_used_percent'
+        values: '80+0x7'
+    alert_rule_test:
+      - alertname: RedisRejected
+        eval_time: 2m
+        exp_alerts:
+          - exp_annotations:
+              summary: "Redis 연결 거부·키 제거·메모리 부족 오류 발생. 로그인과 차단 키 쓰기 확인"
+      - alertname: RedisCapacity
+        eval_time: 6m
+        exp_alerts:
+          - exp_annotations:
+              summary: "Redis 메모리 또는 클라이언트 연결 80% 이상. 메모리 상한과 연결 추이 확인"

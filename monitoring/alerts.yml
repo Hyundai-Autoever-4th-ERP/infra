@@ -115,3 +115,85 @@ groups:
         for: 2m
         annotations:
           summary: "외부 감시 결과 수신 중단. EventBridge와 Lambda의 최근 실행 기록 확인"
+      - alert: BusinessApiFailed
+        expr: erp_business_probe_consecutive_failures >= 2
+        annotations:
+          summary: "업무 점검 {{ $labels.check }} 연속 2회 이상 실패. 로그인 보류 상태와 해당 API 응답 확인"
+      - alert: BusinessProbeMissing
+        expr: absent(erp_business_probe_timestamp_seconds) or time() - erp_business_probe_timestamp_seconds > 1500
+        for: 2m
+        annotations:
+          summary: "업무 API 점검 결과가 25분 넘게 없음. 미확정 배포와 business-probe.timer 확인"
+      - alert: JenkinsTelemetryLost
+        expr: |
+          erp_jenkins_running == 1
+          unless on() (erp_collector_ok{source="pull_jenkins"} == 1 and on() time() - erp_jenkins_report_timestamp_seconds < 240)
+        for: 3m
+        annotations:
+          summary: "Jenkins는 실행 중이지만 지표가 누락됨. jenkins-metrics.timer와 SSM 게시 권한 확인"
+      - alert: MonitoringCheckFailed
+        expr: |
+          erp_stack_watch_ok == 0 or absent(erp_stack_watch_timestamp_seconds)
+          or time() - erp_stack_watch_timestamp_seconds > 240 or up{job="alertmanager"} == 0 or absent(up{job="alertmanager"})
+        for: 3m
+        annotations:
+          summary: "모니터링 자체 점검 실패. stack-watch.service와 수집 대상 {{ $labels.source }} 확인"
+      - alert: LogIngestionDelayed
+        expr: |
+          time() - erp_loki_last_scan_timestamp_seconds > 120 or erp_loki_scan_ok == 0
+          or absent(erp_loki_last_scan_timestamp_seconds) or increase(erp_alloy_dropped_entries_total[5m]) > 0
+        for: 2m
+        annotations:
+          summary: "로그 수집 지연 또는 누락. Alloy와 Loki의 최근 스캔 확인"
+      - alert: AlertDeliveryFailed
+        expr: increase(erp_alertmanager_sns_failed_total[5m]) > 0 or erp_sns_delivery_failures_15m > 0
+        annotations:
+          summary: "장애 메일 발송 실패. Alertmanager와 AWS SNS의 구독 및 전달 상태 확인"
+      - alert: TlsCertificateWarning
+        expr: (erp_tls_expiry_timestamp_seconds - time() <= 14 * 86400) and (erp_tls_expiry_timestamp_seconds - time() > 7 * 86400)
+        for: 2m
+        annotations:
+          summary: "{{ $labels.domain }} 인증서 만료까지 14일 이하. 갱신 일정 확인"
+      - alert: TlsCertificateCritical
+        expr: |
+          erp_tls_expiry_timestamp_seconds - time() <= 7 * 86400
+          or erp_tls_probe_success{domain!="cog-jenkins.duckdns.org"} == 0
+          or (erp_tls_probe_success{domain="cog-jenkins.duckdns.org"} == 0 and on() erp_jenkins_running == 1)
+        for: 2m
+        annotations:
+          summary: "{{ $labels.domain }} 인증서 만료까지 7일 이하 또는 HTTPS 확인 실패. 인증서와 DNS 확인"
+      - alert: ContainerRestart
+        expr: erp_container_restarts_5m > 0
+        annotations:
+          summary: "{{ $labels.name }} 컨테이너 자동 재시작. 종료 코드와 직전 로그 확인"
+      - alert: ContainerOutOfMemory
+        expr: erp_container_oom_5m > 0
+        annotations:
+          summary: "{{ $labels.name }} 메모리 부족으로 강제 종료 발생. 메모리 제한과 사용 추이 확인"
+      - alert: RedisMetricsMissing
+        expr: absent(erp_redis_scrape_success) or erp_redis_scrape_success == 0 or time() - erp_redis_scrape_timestamp_seconds > 240
+        for: 3m
+        annotations:
+          summary: "Redis 상태 수집 실패. redis-metrics.service와 Redis 컨테이너 확인"
+      - alert: RedisCapacity
+        expr: erp_redis_memory_used_percent >= 80 or erp_redis_connected_clients / erp_redis_maxclients >= 0.8
+        for: 5m
+        annotations:
+          summary: "Redis 메모리 또는 클라이언트 연결 80% 이상. 메모리 상한과 연결 추이 확인"
+      - alert: RedisRejected
+        expr: increase(erp_redis_rejected_connections_total[5m]) > 0 or increase(erp_redis_evicted_keys_total[5m]) > 0 or increase(erp_redis_oom_errors_total[5m]) > 0
+        annotations:
+          summary: "Redis 연결 거부·키 제거·메모리 부족 오류 발생. 로그인과 차단 키 쓰기 확인"
+      - record: erp_gateway:requests_5m
+        expr: sum by (route) (increase(erp_gateway_response_seconds_count[5m]))
+      - record: erp_gateway:p95_seconds_5m
+        expr: histogram_quantile(0.95, sum by (route, le) (rate(erp_gateway_response_seconds_bucket[5m])))
+      - record: erp_gateway:p99_seconds_5m
+        expr: histogram_quantile(0.99, sum by (route, le) (rate(erp_gateway_response_seconds_bucket[5m])))
+      - alert: ApiLatencyHigh
+        expr: |
+          ((erp_gateway:p95_seconds_5m > 1) or (erp_gateway:p99_seconds_5m > 2.5))
+          and on(route) (erp_gateway:requests_5m >= 100)
+        for: 3m
+        annotations:
+          summary: "{{ $labels.route }} 응답 지연. 최근 5분 100건 이상에서 p95 1초 또는 p99 2.5초 초과가 3분 지속"

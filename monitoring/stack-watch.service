@@ -1,0 +1,23 @@
+[Unit]
+Description=Check ERP monitoring, notification delivery, Docker events and TLS for node_exporter
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+Environment=PATH=/usr/local/bin:/usr/bin:/bin AWS_PAGER= AWS_MAX_ATTEMPTS=2
+ExecStart=/usr/bin/python3 -IB /opt/erp/monitoring/stack-watch.py
+TimeoutStartSec=90s
+UMask=0022
+MemoryMax=192M
+CPUQuota=40%
+StateDirectory=erp-stack-watch
+StateDirectoryMode=0700
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateDevices=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/erp-metrics
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
