@@ -86,7 +86,10 @@ class SalesSmoke(unittest.TestCase):
         for name in ("auth", "procurement"):
             (root / (name + "-login.json")).write_text('{"employeeNumber":"tester"}')
 
+        self.profile = root / "auth-profile-login.json"
+        self.profile.write_text('{"employeeNumber":"tester"}')
         self.admin = root / "auth-admin-login.json"
+        self.admin.write_text('{"employeeNumber":"test-admin"}')
 
     def check(self, domain, paths=None, allow_empty=False, slot=""):
         self.server.sales_paths = paths
@@ -94,21 +97,15 @@ class SalesSmoke(unittest.TestCase):
                    ERP_SMOKE_EXPECTED_SLOT=slot, ERP_EXPECT_EMPTY_SALES=str(allow_empty).lower())
         return subprocess.run(["sh", str(self.script), domain], env=env, capture_output=True, text=True)
 
-    def test_first_login_must_be_rejected_only_for_password_change(self):
+    def test_dedicated_accounts_are_required(self):
         self.server.pending = True
-        self.server.status["/api/users/me"] = 403
-        self.server.response = {"error": {"code": "PASSWORD_CHANGE_REQUIRED"}}
-        result = self.check("erp-auth")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("SKIPPED active profile", result.stdout)
-        self.server.response["error"]["code"] = "ACCOUNT_SUSPENDED"
         self.assertNotEqual(self.check("erp-auth").returncode, 0)
-        self.server.response["error"]["code"] = "PASSWORD_CHANGE_REQUIRED"
-        self.server.status["/api/users/me"] = 500
-        self.assertNotEqual(self.check("erp-auth").returncode, 0)
-        self.server.status["/api/users/me"] = 403
-        (self.admin.parent / "auth-profile-login.json").write_text('{"employeeNumber":"tester"}')
-        self.assertNotEqual(self.check("erp-auth").returncode, 0)
+        self.server.pending = False
+        for path in (self.profile, self.admin):
+            credentials = path.read_text()
+            path.unlink()
+            self.assertNotEqual(self.check("erp-auth").returncode, 0)
+            path.write_text(credentials)
 
     def test_page_contract(self):
         valid = page()
@@ -127,12 +124,7 @@ class SalesSmoke(unittest.TestCase):
                     result = self.check("erp-" + domain, {ROUTES["sales"]: {"get": {}}})
                     self.assertEqual(result.returncode == 0, accepted, result.stderr)
 
-    def test_auth_me_and_optional_admin(self):
-        result = self.check("erp-auth")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("SKIPPED GET /api/users", result.stdout)
-        self.assertEqual(self.server.calls, ["/api/users/me"])
-        self.admin.write_text('{"employeeNumber":"test-admin"}')
+    def test_auth_me_and_admin(self):
         result = self.check("erp-auth")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("SKIPPED", result.stdout)
@@ -206,6 +198,7 @@ exec "$@"
         for domain in ("auth", "item", "notification"):
             path = "/api/users/me" if domain == "auth" else ROUTES[domain] + "?size=1"
             header = "X-ERP-" + domain.title() + "-Slot"
+            self.server.headers[ADMIN_PATH] = [("X-ERP-Auth-Slot", "green")]
             self.server.headers[ROUTES["auth"]] = [("X-ERP-Auth-Slot", "green")]
             for values in ([], ["blue"], ["blue", "green"], ["green"]):
                 with self.subTest(domain=domain, values=values):
