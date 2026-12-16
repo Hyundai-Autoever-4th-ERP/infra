@@ -74,27 +74,29 @@ def cloud(now):
             yield metric(row["Id"], row["Values"][0])
 
 
-def stale_backup(db, snapshots, now):
-    if not db["BackupRetentionPeriod"] or not snapshots:
-        return True
-    latest = max(epoch(s["SnapshotCreateTime"]) for s in snapshots)
-    return now - latest > 30 * 3600 or not db.get("LatestRestorableTime") or now - epoch(db["LatestRestorableTime"]) > 3600
+def external(data, now):
+    last = int(data["last"])
+    yield metric("external_timestamp_seconds", last)
+    if "backup_checked_at" in data:
+        yield metric("rds_backup_checked_timestamp_seconds", int(data["backup_checked_at"]))
+    checks = data["checks"] if 0 <= now - last < 240 else {}
+    state = checks.get("backup")
+    # Only a completed external check can report a healthy backup.
+    code = {"pending": 1, "ok": 2, "stale": 3, "error": 4}.get(state, 0)
+    yield metric("rds_backup_status", code)
+    if code in (2, 3):
+        yield metric("rds_backup_stale", int(code == 3))
+    for host in ("ERP", "Grafana", "Jenkins"):
+        yield metric("external_https", {"ok": 1, "failed": 0}.get(checks.get(host), 2), target=host)
+    if checks.get("jenkins") in ("running", "stopped", "starting", "idle"):
+        yield metric("jenkins_running", int(checks["jenkins"] == "running"))
 
 
 def backups(now):
+    value = aws("ssm", "get-parameter", "--name", "/erp/monitoring/external-watch")["Parameter"]["Value"]
+    yield from external(json.loads(value), now)
     db, = aws("rds", "describe-db-instances", "--db-instance-identifier", DB)["DBInstances"]
     yield metric("rds_backup_retention_days", db["BackupRetentionPeriod"])
-    # No alarm during a scheduled stop, initial activation, or the first hour after startup.
-    if db["DBInstanceStatus"] != "available" or now < epoch("2026-12-16T20:45:00+09:00"):
-        return
-    if float(Path("/proc/uptime").read_text().split()[0]) < 3600:
-        return
-    snapshots = aws("rds", "describe-db-snapshots", "--db-instance-identifier", DB, "--snapshot-type", "automated")
-    ready = [s for s in snapshots["DBSnapshots"] if s["Status"] == "available"]
-    stale = int(stale_backup(db, ready, now))
-    aws("cloudwatch", "put-metric-data", "--namespace", "ERP/Dev", "--metric-name", "BackupStale",
-        "--dimensions", "DBInstanceIdentifier=" + DB, "--value", str(stale))
-    yield metric("rds_backup_stale", stale)
 
 
 def containers(now):
@@ -128,6 +130,11 @@ def main():
             measurements = list(fn(now))
             results.extend(measurements)
             ok = bool(measurements)
+            if fn is backups:
+                status = int(float(next(v.split()[-1] for v in measurements if v.startswith("erp_rds_backup_status "))))
+                if status in (0, 1):
+                    continue  # Not checked. Do not emit a successful or failed collector result.
+                ok = status != 4
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
             print(fn.__name__, type(exc).__name__, flush=True)
             ok = False

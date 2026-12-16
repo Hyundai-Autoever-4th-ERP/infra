@@ -39,6 +39,7 @@ pipeline {
                         python -B ci/test-jenkins-metrics.py
                         python -B ci/test-aws-alarms.py
                         python -B ci/test-cloud-metrics.py
+                        python -B ci/test-external-watch.py
                         python -B ci/test-db-sessions.py
                         python -B ci/test-gateway-sales-smoke.py
                         python -B ci/test-blue-green.py RecoveryTest

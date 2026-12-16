@@ -31,12 +31,9 @@ def main():
     policies = {
         "erp-jenkins": [dict(Action="ssm:PutParameter", Resource=param)],
         "erp-dev": [
-            dict(Action="ssm:GetParameter", Resource=param),
+            dict(Action="ssm:GetParameter", Resource=[param, param.rsplit("/", 1)[0]+"/external-watch"]),
             dict(Action="cloudwatch:GetMetricData", Resource="*"),
             dict(Action="rds:DescribeDBInstances", Resource=rds),
-            dict(Action="rds:DescribeDBSnapshots", Resource=[rds, f"arn:aws:rds:{REGION}:{account}:snapshot:rds:erp-trial-shared-*"]),
-            dict(Action="cloudwatch:PutMetricData", Resource="*",
-                 Condition={"StringEquals": {"cloudwatch:namespace": "ERP/Dev"}}),
         ],
     }
     for host, statements in policies.items():

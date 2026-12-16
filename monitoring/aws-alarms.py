@@ -78,6 +78,10 @@ def alarms(hosts, connections):
     add("RDS-Storage", "AWS/RDS", "FreeStorageSpace", 2 * 1024**3, "개발 DB 남은 공간 5분 연속 2 GiB 미만", low=True)
     add("RDS-Connections", "AWS/RDS", "DatabaseConnections", connections, f"개발 DB 연결 5분 연속 {connections}개 이상")
     add("BackupStale", "ERP/Dev", "BackupStale", 1, "개발 DB 백업 지연 또는 실패", count=1, statistic="Maximum")
+    result["ERPDev-BackupStale"]["TreatMissingData"] = "ignore"
+    add("ExternalWatch", "ERP/Dev", "ExternalWatchCompleted", 1, "외부 감시 완료 신호가 5분 동안 없음",
+        statistic="Maximum", low=True)
+    result["ERPDev-ExternalWatch"].update(Dimensions=[], TreatMissingData="breaching")
     return result
 
 

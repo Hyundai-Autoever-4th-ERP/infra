@@ -1,0 +1,180 @@
+"""Offline tests for external health probes, the KST stop window, and deployment boundaries."""
+from contextlib import redirect_stdout
+from datetime import datetime, timedelta
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+import zipfile
+
+
+def load(name):
+    path = Path(__file__).resolve().parents[1] / "monitoring" / (name + ".py")
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+watch, setup = load("external-watch"), load("external-setup")
+NOW = datetime(2026, 12, 16, 20, 45, tzinfo=watch.KST)
+MIN = timedelta(minutes=1)
+ACCOUNT = "123456789012"
+TOPIC = f"arn:aws:sns:ap-northeast-2:{ACCOUNT}:erp-dev-monitoring-alerts"
+HOSTS = {"dev": "i-111", "jenkins": "i-222"}
+
+
+class WatchTest(unittest.TestCase):
+    def setUp(self):
+        env = patch.dict(os.environ, TOPIC=TOPIC, HOSTS=json.dumps(HOSTS))
+        env.start()
+        self.addCleanup(env.stop)
+        self.services = {name: Mock() for name in ["ec2", "rds", "ssm", "sns", "cloudwatch"]}
+        self.nodes = [dict(InstanceId=i, State=dict(Name="running"), LaunchTime=NOW-60*MIN) for i in HOSTS.values()]
+        self.services["ec2"].describe_instances.return_value = dict(Reservations=[dict(Instances=self.nodes)])
+        self.db = dict(DBInstanceStatus="available", LatestRestorableTime=NOW, BackupRetentionPeriod=3)
+        self.rds = self.services["rds"]
+        self.rds.describe_db_instances.return_value = dict(DBInstances=[self.db])
+        self.rds.describe_db_snapshots.return_value = dict(DBSnapshots=[dict(Status="available", SnapshotCreateTime=NOW)])
+        self.ssm = self.services["ssm"]
+        self.ssm.exceptions.ParameterNotFound = FileNotFoundError
+        self.ssm.get_parameter.side_effect = FileNotFoundError
+        self.mail = self.services["sns"].publish
+        self.metrics = self.services["cloudwatch"].put_metric_data
+
+    def run_check(self, now, ok=True):
+        with patch.object(watch, "probe", return_value=ok), redirect_stdout(io.StringIO()):
+            result = watch.watch(self.services.get, now)
+        self.ssm.get_parameter.side_effect = None
+        self.ssm.get_parameter.return_value = dict(Parameter=self.ssm.put_parameter.call_args.kwargs)
+        return result
+
+    def test_only_manual_start_arms_host_and_unexpected_stop_notifies_once(self):
+        self.nodes[0]["State"]["Name"] = "stopped"
+        self.assertEqual(self.run_check(NOW)["dev"], "idle")
+        self.mail.assert_not_called()
+        self.nodes[0].update(State=dict(Name="running"), LaunchTime=NOW)
+        self.assertEqual(self.run_check(NOW+MIN)["dev"], "starting")
+        self.nodes[0]["State"]["Name"] = "stopped"
+        self.run_check(NOW+2*MIN)
+        self.run_check(NOW+3*MIN)
+        self.assertEqual(self.mail.call_count, 1)
+        self.nodes[0]["State"]["Name"] = "running"
+        self.run_check(NOW+4*MIN)
+        self.assertEqual(self.mail.call_count, 2)
+        self.assertIn("복구", self.mail.call_args.kwargs["Subject"])
+
+    def test_21h_stop_does_not_report_recovery_or_overlapping_host_failure(self):
+        self.run_check(NOW, False)
+        self.run_check(NOW+MIN, False)
+        self.assertEqual(self.mail.call_count, 3)
+        self.run_check(NOW+15*MIN)  # Still running at 21:00 as the shutdown begins.
+        for node in self.nodes:
+            node["State"]["Name"] = "stopping"
+        self.run_check(NOW+16*MIN)
+        self.db["DBInstanceStatus"] = "stopped"
+        self.assertEqual(self.run_check(NOW+25*MIN)["backup"], "skipped-stopped")
+        self.assertEqual(self.metrics.call_args.kwargs["MetricData"], [dict(MetricName="ExternalWatchCompleted", Value=1)])
+        self.run_check(NOW+750*MIN)
+        self.assertEqual(self.mail.call_count, 3)
+
+    def test_two_consecutive_failures_single_recovery_and_no_duplicate_scan(self):
+        self.run_check(NOW, False)
+        self.assertEqual(self.run_check(NOW, False), {"duplicate": True})
+        self.mail.assert_not_called()
+        self.run_check(NOW+MIN, False)
+        self.run_check(NOW+2*MIN, False)
+        self.run_check(NOW+3*MIN)
+        self.run_check(NOW+4*MIN)
+        self.assertEqual(self.mail.call_count, 6)
+        self.assertTrue(all(c.kwargs["TopicArn"] == TOPIC for c in self.mail.call_args_list))
+
+    def test_https_status_and_service_marker_required(self):
+        with patch.object(watch.http.client, "HTTPSConnection") as conn:
+            response = conn.return_value.getresponse.return_value
+            response.read.return_value = b"Grafana"
+            response.status = 302
+            self.assertFalse(watch.probe("cog-monitor", "/login", b"grafana"))
+            response.status = 200
+            self.assertFalse(watch.probe("cog-jenkins", "/login", b"jenkins"))
+            self.assertTrue(watch.probe("cog-monitor", "/login", b"grafana"))
+            conn.return_value.request.side_effect = TimeoutError
+            self.assertFalse(watch.probe("cog-monitor", "/login", b"grafana"))
+
+    def test_backup_activation_grace_and_failure_without_ec2(self):
+        self.nodes.clear()
+        self.assertEqual(self.run_check(NOW-MIN)["backup"], "pending")
+        self.assertEqual(self.run_check(NOW)["backup"], "ok")
+        self.db["BackupRetentionPeriod"] = 0
+        self.assertEqual(self.run_check(NOW+MIN)["backup"], "stale")
+        sent = self.metrics.call_args.kwargs["MetricData"][-1]
+        self.assertEqual((sent["MetricName"], sent["Value"]), ("BackupStale", 1))
+        self.db.update(DBInstanceStatus="stopped", BackupRetentionPeriod=3)
+        self.run_check(NOW+2*MIN)
+        self.db["DBInstanceStatus"] = "available"
+        self.assertEqual(self.run_check(NOW+3*MIN)["backup"], "starting")
+        self.assertEqual(self.run_check(NOW+63*MIN)["backup"], "stale")
+        self.db["LatestRestorableTime"] = NOW + 64*MIN
+        self.rds.describe_db_snapshots.return_value = dict(DBSnapshots=[])
+        self.assertEqual(self.run_check(NOW+64*MIN)["backup"], "stale")
+
+    def test_scan_error_records_previous_success_and_cannot_publish_heartbeat(self):
+        self.run_check(NOW)
+        self.metrics.reset_mock()
+        self.rds.describe_db_snapshots.side_effect = PermissionError
+        with self.assertRaises(PermissionError):
+            self.run_check(NOW+MIN)
+        self.metrics.assert_not_called()
+        state = json.loads(self.ssm.put_parameter.call_args.kwargs["Value"])
+        self.assertEqual(state["backup_checked_at"], int(NOW.timestamp()))
+        self.assertEqual(state["last"], int((NOW+MIN).timestamp()))
+        self.assertEqual(state["checks"]["backup"], "error")
+        self.assertEqual(set(state["checks"]), {"dev", "ERP", "Grafana", "jenkins", "Jenkins", "backup"})
+
+    def test_demo_sends_only_labelled_pair_without_touching_operational_state(self):
+        sdk = Mock()
+        sdk.client.side_effect = lambda name, config: self.services[name]
+        with patch.dict(sys.modules, {"boto3": sdk, "botocore": Mock(), "botocore.config": Mock()}):
+            self.assertEqual(watch.handler({"action": "test-email"}, None), {"demo": 2})
+        self.assertEqual(self.mail.call_count, 2)
+        for call, word in zip(self.mail.call_args_list, ["장애", "복구"]):
+            self.assertIn("[훈련]", call.kwargs["Subject"])
+            self.assertIn(word, call.kwargs["Subject"])
+        self.ssm.put_parameter.assert_not_called()
+        self.metrics.assert_not_called()
+
+
+class SetupTest(unittest.TestCase):
+    def test_fixed_package_and_least_privilege(self):
+        with tempfile.TemporaryDirectory() as root:
+            archive = Path(root) / "watch.zip"
+            self.assertEqual(setup.package(archive), setup.package(archive))
+            with zipfile.ZipFile(archive) as package:
+                self.assertEqual(package.namelist(), ["handler.py"])
+        permissions = setup.policy(ACCOUNT, TOPIC)["Statement"]
+        self.assertEqual([p["Resource"] for p in permissions if p["Action"] == "sns:Publish"], [TOPIC])
+        self.assertEqual({p["Action"] for p in permissions if p["Resource"] == "*"},
+                         {"ec2:DescribeInstances", "cloudwatch:PutMetricData"})
+
+    def test_preview_no_writes_and_owned_deployment(self):
+        discovery = ACCOUNT, TOPIC, {"erp-dev": "i-111", "erp-jenkins": "i-222"}
+        with tempfile.TemporaryDirectory() as temp, patch.object(setup, "discover", return_value=discovery), \
+                patch.object(setup, "verify", return_value=(None, None, None, None)), \
+                patch.object(setup, "aws", return_value={"FailedEntryCount": 0, "RuleArn": "rule"}) as aws, \
+                redirect_stdout(io.StringIO()):
+            setup.provision(Path(temp))
+            aws.assert_not_called()
+            setup.provision(Path(temp), apply=True)
+            self.assertTrue(all(c.args[0] in {"events", "lambda", "logs", "iam"} for c in aws.call_args_list))
+            target = json.loads(aws.call_args.args[-1])[0]
+            self.assertEqual(json.loads(target["Input"]), {"action": "watch"})
+            self.assertEqual(target["RetryPolicy"]["MaximumRetryAttempts"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
