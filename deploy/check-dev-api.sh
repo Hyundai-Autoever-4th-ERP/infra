@@ -6,7 +6,7 @@ work=$(mktemp -d)
 tmp=$work/response
 auth_header=$work/authorization
 headers=$work/headers
-trap 'rm -f "$tmp" "$auth_header" "$headers" "$work/pending"; rmdir "$work"' EXIT
+trap 'rm -f "$tmp" "$auth_header" "$headers"; rmdir "$work"' EXIT
 candidate=
 router=
 if [ "${2:-}" = candidate ]; then
@@ -30,14 +30,14 @@ check_slot() {
 }
 
 # Curl in a container writes JSON and status to stdout. Match the exact expected status.
-require_status() {
-    python3 - "$tmp" "${1:-200}" <<'PYTHON'
+require_200() {
+    python3 - "$tmp" <<'PYTHON'
 from pathlib import Path
 import sys
 file = Path(sys.argv[1])
 body, _, code = file.read_bytes().rpartition(b"\n")
-if code != sys.argv[2].encode():
-    sys.exit("Internal API did not return HTTP " + sys.argv[2])
+if code != b"200":
+    sys.exit("Internal API did not return HTTP 200")
 file.write_bytes(body)
 PYTHON
 }
@@ -76,7 +76,7 @@ if domain == "inventory":
 elif domain == "profile":
     with open(sys.argv[3]) as source:
         expected = json.load(source)["employeeNumber"]
-    if not user(data) or data["employeeNumber"] != expected or data["userStatus"] != "ACTIVE":
+    if not user(data) or data["role"] != "HQ_STAFF" or data["employeeNumber"] != expected or data["userStatus"] != "ACTIVE":
         sys.exit("auth: expected the active login account at /api/users/me")
 elif not isinstance(data, dict) or not isinstance(data.get("content"), list):
     sys.exit(f"{domain}: expected a list at data.content")
@@ -112,7 +112,7 @@ login() {
     if [ -n "$candidate" ] && [ "$domain" = auth ]; then
         docker exec -i "$router" curl -fsS --max-time 10 -w '\n%{http_code}' -H 'Content-Type: application/json' \
             --data-binary @- "$candidate/api/auth/login" < "$credentials" > "$tmp" || return 1
-        require_status || return 1
+        require_200 || return 1
         code=200
     else
         code=$(curl -sS --max-time 10 -H 'Content-Type: application/json' \
@@ -120,8 +120,7 @@ login() {
     fi
     [ "$code" = 200 ] || { echo "auth: login returned $code" >&2; return 1; }
     if [ -z "$candidate" ]; then check_slot auth || return 1; fi
-    rm -f "$work/pending"
-    python3 - "$tmp" "$credentials" "${2:-}" "$work/pending" > "$auth_header" <<'PYTHON' || return 1
+    python3 - "$tmp" "$credentials" "${2:-}" > "$auth_header" <<'PYTHON' || return 1
 import json, sys
 try:
     with open(sys.argv[1]) as response, open(sys.argv[2]) as request:
@@ -145,55 +144,31 @@ if body.get("employeeNumber") != expected["employeeNumber"]:
     sys.exit("Auth login response account mismatch")
 if sys.argv[3] and body.get("role") != sys.argv[3]:
     sys.exit("Auth login returned the wrong role for the requested check")
-if body.get("passwordChangeRequired") is True:
-    open(sys.argv[4], "w").close()
+if sys.argv[2].endswith(("auth-profile-login.json", "auth-admin-login.json")) and body.get("passwordChangeRequired") is True:
+    sys.exit("auth: change the dedicated check account password")
 print("Authorization: Bearer " + token)
 PYTHON
 }
 
 # Never place credentials or response bodies in command arguments or deployment logs.
 get_authenticated() {
-    expected_code=${3:-200}
     if [ -n "$candidate" ]; then
         docker exec -i "$router" curl -sS --max-time 10 -w '\n%{http_code}' --header @- \
             "$candidate$1" < "$2" > "$tmp" || return 1
-        require_status "$expected_code" || return 1
+        require_200 || return 1
     else
         code=$(curl -sS --max-time 10 --header "@$2" -D "$headers" -o "$tmp" -w '%{http_code}' "$base$1") || return 1
-        [ "$code" = "$expected_code" ] || { echo "$name: GET $1 returned $code" >&2; return 1; }
+        [ "$code" = 200 ] || { echo "$name: GET $1 returned $code" >&2; return 1; }
         check_slot "$name" || return 1
     fi
 }
 
 check_auth() {
-    profile=/opt/erp/smoke-headers/auth-profile-login.json
-    if [ -e "$profile" ] || [ -L "$profile" ]; then
-        login "$profile" || return 1
-    else
-        login || return 1
-    fi
-    if [ -e "$work/pending" ] && [ "$credentials" != "$profile" ]; then
-        # A first-login account can only change its password or log out.
-        get_authenticated /api/users/me "$auth_header" 403 || return 1
-        python3 - "$tmp" <<'PYTHON' || return 1
-import json, sys
-with open(sys.argv[1]) as source:
-    body = json.load(source)
-if (body.get("error") or {}).get("code") != "PASSWORD_CHANGE_REQUIRED":
-    sys.exit("auth: unexpected rejection of first-login account")
-PYTHON
-        echo "auth: password change enforced, SKIPPED active profile check"
-    else
-        get_authenticated /api/users/me "$auth_header" || return 1
-        validate_response profile "$credentials" || return 1
-        echo "auth: login and GET /api/users/me verified"
-    fi
-    admin=/opt/erp/smoke-headers/auth-admin-login.json
-    if [ ! -e "$admin" ] && [ ! -L "$admin" ]; then
-        echo "auth: SKIPPED GET /api/users (auth-admin-login.json not configured)"
-        return 0
-    fi
-    login "$admin" ADMIN || return 1
+    login /opt/erp/smoke-headers/auth-profile-login.json HQ_STAFF || return 1
+    get_authenticated /api/users/me "$auth_header" || return 1
+    validate_response profile "$credentials" || return 1
+    echo "auth: login and GET /api/users/me verified"
+    login /opt/erp/smoke-headers/auth-admin-login.json ADMIN || return 1
     get_authenticated '/api/users?page=0&size=20' "$auth_header" || return 1
     validate_response auth || return 1
     echo "auth: GET /api/users verified with ADMIN"
@@ -271,7 +246,7 @@ if [ "${2:-}" = item-peer ]; then
         caller) docker run --rm -i --network "container:$5" --entrypoint curl "$6" -fsS --max-time 10 -w '\n%{http_code}' --header @- "http://$3:8082/api/v1/items?size=1" < "$auth_header" > "$tmp" ;;
         *) exit 2 ;;
     esac
-    require_status
+    require_200
     validate_response item
     exit
 fi

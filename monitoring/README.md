@@ -73,9 +73,9 @@ Prometheus가 [경보](alerts.yml)를 판정하면 [Alertmanager](alertmanager.y
 
 개발 EC2의 `/opt/erp/smoke-headers`에서 계정 파일을 읽는다. 파일은 root만 읽을 수 있게 하고 Git이나 배포 로그에 넣지 않는다.
 
-- 기존 `auth-login.json`이 비밀번호 변경 대상이면 내 정보 조회에서 정확히 `403 PASSWORD_CHANGE_REQUIRED`가 돌아오는지 확인한다. 이때 정상 계정 조회는 `SKIPPED`로 기록한다.
-- `auth-profile-login.json`을 등록하면 이 계정으로 로그인한 뒤 내 정보가 같은 사번이고 활성 상태인지 확인한다. 등록 후에는 403도 배포 실패로 처리한다.
-- `auth-admin-login.json`은 관리자 사용자 목록 조회에만 쓴다. 파일이 없으면 목록 검사는 `SKIPPED`다. 등록 후에는 권한과 목록 응답까지 검사한다.
+- `auth-profile-login.json`은 일반 직원 전용이다. 내 정보가 로그인한 사번과 일치하고 역할이 `HQ_STAFF`, 상태가 `ACTIVE`인지 검사한다.
+- `auth-admin-login.json`은 관리자 사용자 목록 조회에 쓴다. 로그인 역할이 `ADMIN`이고 첫 페이지의 사용자 데이터가 올바른지 확인한다.
+- Auth와 Gateway 배포에는 두 파일이 모두 필요하다. 파일이 없거나 비밀번호 변경 대상이면 배포 검사가 실패한다. 기존 `auth-login.json`과 `procurement-login.json`은 다른 도메인 조회에 계속 사용한다.
 
 ## 운영자용 내부 접속
 
