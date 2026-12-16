@@ -2,6 +2,12 @@ const { chromium, request } = require('playwright');
 const assert = require('node:assert/strict');
 
 const base = process.env.DEV_GATEWAY_URL || 'https://cog-erp.duckdns.org';
+const rollback = process.env.ERP_SWAGGER_ROLLBACK === 'true';
+const lists = [
+  { docs: '/docs/procurement', path: '/api/v1/vendors' },
+  { docs: '/docs/item', path: '/api/items', legacy: '/api/v1/items' },
+  { docs: '/docs/notification', path: '/api/notifications', legacy: '/api/v1/notifications' },
+];
 
 async function login(client) {
   const employeeNumber = process.env.HQ_STAFF_EMPLOYEE_NUMBER;
@@ -13,7 +19,7 @@ async function login(client) {
     timeout: 10000,
   }).catch(() => { throw new Error('Could not reach Auth login'); });
   assert.equal(response.status(), 200, 'HQ_STAFF login failed (HTTP ' + response.status() + ')');
-  const body = await response.json();
+  const body = await response.json().catch(() => { throw new Error('Invalid Auth login response'); });
   const user = body.data ?? body;
   assert.ok(body.success !== false && user.employeeNumber === employeeNumber && user.role === 'HQ_STAFF',
     'Auth must return the configured HQ_STAFF account');
@@ -21,42 +27,50 @@ async function login(client) {
   return user.accessToken;
 }
 
-async function checkVendorList(response) {
+async function checkList(response) {
   assert.equal(response.status(), 200);
-  const body = await response.json();
-  assert.ok(body && typeof body === 'object', 'Expected a vendor list response');
+  const body = await response.json().catch(() => { throw new Error('Expected a JSON list response'); });
+  assert.ok(body && typeof body === 'object', 'Expected a list response');
   let page = body;
   if ('data' in body || 'success' in body || 'error' in body) {
-    assert.ok(body.success === true && body.error === null, 'Expected a successful vendor response');
+    assert.ok(body.success === true && body.error === null, 'Expected a successful list response');
     page = body.data;
   }
-  assert.ok(Array.isArray(page?.content), 'Expected a vendor content list');
+  assert.ok(Array.isArray(page?.content), 'Expected a content list');
 }
 
-async function execute(page, token) {
+async function execute(page, token, { docs, path, legacy }) {
   await page.goto(new URL('/swagger-ui/index.html', base).href);
-  const definitions = page.locator('.topbar select');
-  await definitions.selectOption('/docs/procurement');
-  const vendors = page.locator('.opblock-get').filter({
-    has: page.locator('[data-path="/api/v1/vendors"]'),
+  await page.locator('.topbar select').selectOption(docs);
+  const list = route => page.locator('.opblock-get').filter({
+    has: page.locator(`[data-path="${route}"]`),
   });
-  await vendors.waitFor();
+  if (legacy) {
+    await list(path).or(list(legacy)).first().waitFor();
+    if (rollback && !await list(path).count()) path = legacy;
+    if (path !== legacy) {
+      const old = page.locator(`[data-path="${legacy}"], [data-path^="${legacy}/"]`);
+      assert.equal(await old.count(), 0, 'Unexpected legacy Swagger path ' + legacy);
+    }
+  }
+  const operation = list(path);
+  await operation.waitFor();
   await page.locator('.auth-wrapper button.authorize').click();
   const dialog = page.locator('.dialog-ux');
   const scheme = dialog.locator('.auth-container').filter({ hasText: 'bearerAuth' });
   await scheme.locator('input').fill(token).catch(() => { throw new Error('Could not fill Swagger bearer token'); });
   await scheme.locator('button[type=submit]').click();
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-  await vendors.locator('.opblock-summary').click();
-  await vendors.getByText('Try it out', { exact: true }).click();
+  await operation.locator('.opblock-summary').click();
+  await operation.getByText('Try it out', { exact: true }).click();
   const [result] = await Promise.all([
-    page.waitForResponse(r => r.url().split('?')[0] === base + '/api/v1/vendors'),
-    vendors.getByRole('button', { name: 'Execute', exact: true }).click(),
+    page.waitForResponse(r => r.request().method() === 'GET' && r.url().split('?')[0] === base + path),
+    operation.getByRole('button', { name: 'Execute', exact: true }).click(),
   ]);
   const authorization = await result.request().headerValue('authorization');
   assert.ok(authorization === 'Bearer ' + token, 'Swagger did not send the HQ_STAFF access token');
-  await checkVendorList(result);
-  console.log('Swagger Execute: GET /api/v1/vendors 200');
+  await checkList(result);
+  console.log('Swagger Execute: GET ' + path + ' 200');
 }
 
 async function checkSwagger() {
@@ -69,26 +83,33 @@ async function checkSwagger() {
   }
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
   try {
-    for (let attempt = 1; attempt <= 2; attempt++) {
-      const page = await browser.newPage();
-      try {
-        await execute(page, token);
-        return;
-      } catch (error) {
-        console.error(error.message);
-        // An unreachable environment or a failed browser cannot establish a UI regression.
-        assert.ok(browser.isConnected() && !page.isClosed());
-        const direct = await page.request.get(base + '/api/v1/vendors?size=1', {
-          headers: { Authorization: 'Bearer ' + token },
-          maxRedirects: 0,
-          timeout: 10000,
-        }).catch(() => { throw new Error('Could not reach vendor list during recheck'); });
-        await checkVendorList(direct);
-        const ui = await page.request.get(base + '/swagger-ui/index.html');
-        assert.equal(ui.status(), 200);
-        if (attempt === 2) process.exitCode = 42;
-      } finally {
-        await page.close();
+    for (const list of lists) {
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        const page = await browser.newPage();
+        try {
+          await execute(page, token, list);
+          break;
+        } catch (error) {
+          console.error(list.docs, error.message);
+          // A failing browser or unavailable service cannot establish a Gateway regression.
+          assert.ok(browser.isConnected() && !page.isClosed());
+          const direct = await page.request.get(base + (list.legacy ?? list.path) + '?size=1', {
+            headers: { Authorization: 'Bearer ' + token },
+            maxRedirects: 0,
+            timeout: 10000,
+          }).catch(() => { throw new Error('Could not reach list during recheck'); });
+          await checkList(direct);
+          for (const path of ['/swagger-ui/index.html', list.docs]) {
+            const response = await page.request.get(base + path);
+            assert.equal(response.status(), 200);
+          }
+          if (attempt === 2) {
+            process.exitCode = 42;
+            return;
+          }
+        } finally {
+          await page.close();
+        }
       }
     }
   } finally {

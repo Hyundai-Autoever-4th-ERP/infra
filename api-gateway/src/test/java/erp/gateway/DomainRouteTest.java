@@ -31,6 +31,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import reactor.core.publisher.Mono;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -68,7 +69,24 @@ class DomainRouteTest {
                     exchange.getResponseHeaders().set("X-Observed-Id", requestId);
                     exchange.getResponseHeaders().set("X-Request-Id", requestId);
                 }
-                byte[] body = (domain + " " + exchange.getRequestURI()).getBytes(StandardCharsets.UTF_8);
+                String path = exchange.getRequestURI().getPath();
+                if (path.equals("/api/v1/items") && exchange.getRequestMethod().equals("POST")) {
+                    exchange.getResponseHeaders().set("Location", "/api/v1/items/A%2BB");
+                }
+                String result = domain + " " + exchange.getRequestURI();
+                if (path.equals("/v3/api-docs") && (domain.equals("item") || domain.equals("notification"))) {
+                    exchange.getResponseHeaders().set("Content-Type", "application/json");
+                    String resource = domain.equals("item") ? "items" : "notifications";
+                    result = """
+                            {"openapi":"3.0.1","paths":{
+                              "/api/v1/%1$s":{"get":{"summary":"목록","security":[{"bearerAuth":[]}]}},
+                              "/api/v1/%1$s/{id}":{"patch":{}},
+                              "/api/v1/%1$s-extra":{},
+                              "/internal/notifications/events":{"post":{}}
+                            }}
+                            """.formatted(resource);
+                }
+                byte[] body = result.getBytes(StandardCharsets.UTF_8);
                 exchange.sendResponseHeaders(200, body.length);
                 try (var output = exchange.getResponseBody()) {
                     output.write(body);
@@ -104,10 +122,11 @@ class DomainRouteTest {
         }
     }
 
-    @Test
-    void correlatesRequestsWithoutTrustingCallerIds(@LocalServerPort int port) throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/notifications/stream", "/api/v1/notifications/stream"})
+    void correlatesRequestsWithoutTrustingCallerIds(String path, @LocalServerPort int port) throws Exception {
         var client = HttpClient.newHttpClient();
-        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/notifications/stream"))
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
                 .header("X-Request-Id", "from-browser").GET();
         var denied = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
         assertEquals(401, denied.statusCode());
@@ -120,10 +139,11 @@ class DomainRouteTest {
         assertTrue(forwardedId.matches("[a-f0-9]{32}") && !forwardedId.equals(deniedId));
         assertEquals(List.of(forwardedId), result.headers().allValues("X-Request-Id"));
         assertEquals("no", result.headers().firstValue("X-Accel-Buffering").orElseThrow());
+        assertEquals("notification /api/v1/notifications/stream", result.body());
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"auth", "item", "inventory", "procurement", "sales", "notification"})
+    @ValueSource(strings = {"auth", "inventory", "procurement", "sales"})
     void servesDomainSpec(String domain, @LocalServerPort int port) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/docs/" + domain)).GET().build();
         var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
@@ -132,9 +152,52 @@ class DomainRouteTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"item", "notification"})
+    void publishesOnlyUnversionedPathsForSwagger(String domain, @LocalServerPort int port) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/docs/" + domain)).GET().build();
+        var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode());
+        var paths = JsonMapper.builder().build().readTree(response.body()).get("paths");
+        String path = "/api/" + domain + "s";
+        assertEquals(4, paths.size());
+        assertEquals("목록", paths.get(path).at("/get/summary").asString());
+        assertTrue(paths.get(path).at("/get/security/0").has("bearerAuth"));
+        assertTrue(paths.get(path + "/{id}").has("patch"));
+        assertTrue(paths.has("/api/v1/" + domain + "s-extra"));
+        assertTrue(paths.get("/internal/notifications/events").has("post"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"GET,/api/items?skus=A%2BB&size=1,item", "PUT,/api/items/A%2BB/unit-conversions,item",
+            "GET,/api/notifications/admin,notification", "PATCH,/api/notifications/1/read,notification"})
+    void forwardsNewPathsAfterAuthentication(String method, String path, String domain,
+                                            @LocalServerPort int port) throws Exception {
+        var client = HttpClient.newHttpClient();
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .method(method, HttpRequest.BodyPublishers.noBody());
+        assertEquals(401, client.send(request.build(), HttpResponse.BodyHandlers.ofString()).statusCode());
+        var result = client.send(request.header("Authorization", "Bearer " + accessToken("A001", "ACTIVE"))
+                .build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, result.statusCode());
+        assertEquals(domain + " " + path.replaceFirst("^/api/", "/api/v1/"), result.body());
+        when(redis.hasKey("blocked:A001")).thenReturn(Mono.just(true));
+        assertEquals(403, client.send(request.build(), HttpResponse.BodyHandlers.ofString()).statusCode());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/items", "/api/v1/items"})
+    void returnsItemLocationInTheRequestedFormat(String path, @LocalServerPort int port) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .header("Authorization", "Bearer " + accessToken("A001", "ACTIVE"))
+                .POST(HttpRequest.BodyPublishers.noBody()).build();
+        var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(path + "/A%2BB", response.headers().firstValue("Location").orElseThrow());
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"/api/auth/login", "/api/auth/refresh", "/api/v1/vendors", "/api/v1/purchase-orders",
             "/api/inventory/stocks", "/api/v1/sales-orders", "/api/v1/items",
-            "/api/v1/locations/1", "/api/v1/notifications"})
+            "/api/v1/locations/1", "/api/v1/notifications", "/api/items", "/api/notifications"})
     void requiresLoginForProtectedRoutes(String path, @LocalServerPort int port) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).GET().build();
         var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());

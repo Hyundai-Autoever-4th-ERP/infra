@@ -79,7 +79,7 @@ pipeline {
                     usernameVariable: 'HQ_STAFF_EMPLOYEE_NUMBER', passwordVariable: 'HQ_STAFF_PASSWORD')]) {
                     sh '''
                         check_browser() {
-                            docker run --rm -i --init --shm-size=256m -e HQ_STAFF_EMPLOYEE_NUMBER -e HQ_STAFF_PASSWORD mcr.microsoft.com/playwright:v1.56.1-noble \
+                            docker run --rm -i --init --shm-size=256m -e HQ_STAFF_EMPLOYEE_NUMBER -e HQ_STAFF_PASSWORD -e ERP_SWAGGER_ROLLBACK="${1:-false}" mcr.microsoft.com/playwright:v1.56.1-noble \
                                 sh -ec 'cd /tmp && npm install --ignore-scripts --no-audit --no-fund playwright@1.56.1 >/dev/null && node -' < ci/check-swagger.cjs
                         }
                         if check_browser; then
@@ -88,7 +88,7 @@ pipeline {
                         else status=$?; fi
                         if [ "$status" -eq 42 ]; then
                             (cd source && ERP_SERVICE=api-gateway sh ../resources/erp/deploy-dev.sh rollback)
-                            check_browser
+                            check_browser true
                         fi
                         exit "$status"
                     '''

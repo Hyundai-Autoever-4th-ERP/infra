@@ -59,12 +59,14 @@ spring:
                 - Method=GET,HEAD
               filters:
                 - SetPath=/v3/api-docs
+                - PublicApiDocs
             - id: item
               uri: ${ITEM_SERVICE_URL:http://localhost:8082}
               predicates:
-                - Path=/api/v1/items/**,/api/v1/locations/**
+                - Path=/api/items/**,/api/v1/items/**,/api/v1/locations/**
               filters:
                 - AccessToken
+                - RewritePath=^/api/items(?=/|$), /api/v1/items
             - id: item-health
               uri: ${ITEM_SERVICE_URL:http://localhost:8082}
               predicates:
@@ -139,12 +141,14 @@ spring:
                 - Method=GET,HEAD
               filters:
                 - SetPath=/v3/api-docs
+                - PublicApiDocs
             - id: notification
               uri: ${NOTIFICATION_SERVICE_URL:http://localhost:8086}
               predicates:
-                - Path=/api/v1/notifications/**
+                - Path=/api/notifications/**,/api/v1/notifications/**
               filters:
                 - AccessToken
+                - RewritePath=^/api/notifications(?=/|$), /api/v1/notifications
             - id: notification-health
               uri: ${NOTIFICATION_SERVICE_URL:http://localhost:8086}
               predicates:
