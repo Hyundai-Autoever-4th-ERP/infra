@@ -21,3 +21,56 @@ groups:
         for: 30s
         annotations:
           summary: "{{ $labels.route }} 경로에 5xx 오류 반복. 요청 ID로 오류 로그 확인"
+  - name: outbox
+    rules:
+      # HTTP 응답이 정상이어도 백그라운드 조회가 멈췄다면 이전 값을 사용하지 않는다.
+      - record: erp_outbox:scan_fresh
+        expr: up{job="outbox"} == 1 and on () (time() - erp_outbox_last_scan_timestamp_seconds <= 120)
+      - record: erp_outbox:checked
+        expr: erp_outbox_scrape_success == 1 and on () erp_outbox:scan_fresh
+      - record: erp_outbox:ready
+        expr: erp_outbox_source_ready == 1 and on (service) erp_outbox:checked
+      - alert: OutboxCollectorUnavailable
+        expr: absent(erp_outbox:scan_fresh)
+        for: 1m
+        annotations:
+          summary: "Outbox 수집 중단. 수집기 상태와 마지막 DB 조회 시각 확인"
+      - alert: OutboxQueryFailed
+        expr: |
+          (
+            absent(erp_outbox:checked{service="procurement"})
+            or absent(erp_outbox:checked{service="inventory"})
+            or absent(erp_outbox:checked{service="notification"})
+          ) and on () erp_outbox:scan_fresh
+        for: 1m
+        annotations:
+          summary: "{{ $labels.service }} 지표 조회 실패. 수집기 DB 연결과 조회 권한 확인"
+      - alert: OutboxSourceLost
+        expr: |
+          (max_over_time(erp_outbox_source_ready[24h]) == 1 unless on (service) erp_outbox:ready)
+          and on (service) erp_outbox:checked
+        for: 1m
+        annotations:
+          summary: "{{ $labels.service }} Outbox 수집 대상 사라짐. DB 스키마와 배포 이력 확인"
+      - alert: OutboxBacklog
+        expr: |
+          (erp_outbox_pending >= 10 or on (service) erp_outbox_oldest_pending_seconds >= 300)
+          and on (service) erp_outbox:ready
+        for: 2m
+        annotations:
+          summary: "{{ $labels.service }} Outbox 적체. 발행 작업과 알림 서비스 응답 확인"
+      - alert: OutboxRetrying
+        expr: erp_outbox_retrying > 0 and on (service) erp_outbox:ready
+        for: 5m
+        annotations:
+          summary: "{{ $labels.service }} Outbox 재시도 지속. 발행 오류와 다음 재시도 시각 확인"
+      - alert: OutboxFailed
+        expr: erp_outbox_failed > 0 and on (service) erp_outbox:ready
+        for: 1m
+        annotations:
+          summary: "{{ $labels.service }} Outbox 발행 최종 실패. 실패 원인과 재처리 필요 여부 확인"
+      - alert: NotificationDeliveryFailed
+        expr: erp_notification_delivery_failed > 0 and on () erp_outbox:checked{service="notification"}
+        for: 1m
+        annotations:
+          summary: "인앱 알림 전달 실패. 알림 서비스의 전달 처리 로그 확인"

@@ -13,7 +13,7 @@ test -x /usr/local/sbin/erp-certbot
 test -d "$webroot"
 export GRAFANA_PASSWORD_FILE=/opt/erp/.monitoring/grafana-password
 test -s "$GRAFANA_PASSWORD_FILE"
-docker compose config -q
+docker compose --env-file /opt/erp/.env config -q
 python3 - "$host" <<'PY'
 import socket
 import sys
@@ -58,7 +58,7 @@ fi
 /usr/local/sbin/erp-certbot certonly --non-interactive --keep-until-expiring \
     --cert-name "$host" --webroot -w "$webroot" -d "$host"
 
-docker compose up -d --no-deps grafana
+docker compose --env-file /opt/erp/.env up -d --no-deps grafana
 curl -fsS --retry 20 --retry-all-errors --retry-delay 1 --max-time 4 \
     http://127.0.0.1:13000/api/health -o /dev/null
 apply nginx-grafana-http.conf nginx-grafana.conf

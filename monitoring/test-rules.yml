@@ -21,3 +21,176 @@ tests:
       - eval_time: 75s
         alertname: RedisBlocklistUnavailable
         exp_alerts: []
+  - name: "건수와 대기 시간은 각각 적체를 유발하고 재시도와 최종 실패는 구분한다"
+    interval: 30s
+    input_series:
+      - series: 'up{job="outbox"}'
+        values: '1+0x12'
+      - series: 'erp_outbox_last_scan_timestamp_seconds'
+        values: '0+30x12'
+      - series: 'erp_outbox_scrape_success{service="inventory"}'
+        values: '1+0x12'
+      - series: 'erp_outbox_scrape_success{service="procurement"}'
+        values: '1+0x12'
+      - series: 'erp_outbox_scrape_success{service="notification"}'
+        values: '1+0x12'
+      - series: 'erp_outbox_source_ready{service="inventory"}'
+        values: '1+0x12'
+      - series: 'erp_outbox_source_ready{service="procurement"}'
+        values: '1+0x12'
+      - series: 'erp_outbox_pending{service="inventory"}'
+        values: '9+0x12'
+      - series: 'erp_outbox_oldest_pending_seconds{service="inventory"}'
+        values: '299 300+0x9 299'
+      - series: 'erp_outbox_pending{service="procurement"}'
+        values: '9 10+0x9 9'
+      - series: 'erp_outbox_oldest_pending_seconds{service="procurement"}'
+        values: '299+0x12'
+      - series: 'erp_outbox_retrying{service="inventory"}'
+        values: '1+0x10 0'
+      - series: 'erp_outbox_failed{service="procurement"}'
+        values: '1+0x2 0'
+      - series: erp_notification_delivery_failed
+        values: '1+0x2 0'
+    alert_rule_test:
+      - {alertname: OutboxBacklog, eval_time: 135s, exp_alerts: []}
+      - alertname: OutboxBacklog
+        eval_time: 150s
+        exp_alerts:
+          - exp_labels: {service: inventory}
+            exp_annotations:
+              summary: "inventory Outbox 적체. 발행 작업과 알림 서비스 응답 확인"
+          - exp_labels: {service: procurement}
+            exp_annotations:
+              summary: "procurement Outbox 적체. 발행 작업과 알림 서비스 응답 확인"
+      - {alertname: OutboxBacklog, eval_time: 330s, exp_alerts: []}
+      - {alertname: OutboxRetrying, eval_time: 285s, exp_alerts: []}
+      - alertname: OutboxRetrying
+        eval_time: 5m
+        exp_alerts:
+          - exp_labels: {service: inventory}
+            exp_annotations:
+              summary: "inventory Outbox 재시도 지속. 발행 오류와 다음 재시도 시각 확인"
+      - {alertname: OutboxRetrying, eval_time: 330s, exp_alerts: []}
+      - {alertname: OutboxFailed, eval_time: 45s, exp_alerts: []}
+      - alertname: OutboxFailed
+        eval_time: 1m
+        exp_alerts:
+          - exp_labels: {service: procurement}
+            exp_annotations:
+              summary: "procurement Outbox 발행 최종 실패. 실패 원인과 재처리 필요 여부 확인"
+      - {alertname: OutboxFailed, eval_time: 90s, exp_alerts: []}
+      - {alertname: NotificationDeliveryFailed, eval_time: 45s, exp_alerts: []}
+      - alertname: NotificationDeliveryFailed
+        eval_time: 1m
+        exp_alerts:
+          - exp_annotations:
+              summary: "인앱 알림 전달 실패. 알림 서비스의 전달 처리 로그 확인"
+      - {alertname: NotificationDeliveryFailed, eval_time: 90s, exp_alerts: []}
+  - name: "처음부터 미연결인 서비스는 제외하고 기존 연결이 끊긴 경우만 경보를 낸다"
+    interval: 30s
+    input_series:
+      - series: 'up{job="outbox"}'
+        values: '1+0x4'
+      - series: erp_outbox_last_scan_timestamp_seconds
+        values: '0+30x4'
+      - series: 'erp_outbox_scrape_success{service="inventory"}'
+        values: '1+0x4'
+      - series: 'erp_outbox_scrape_success{service="procurement"}'
+        values: '1+0x4'
+      - series: 'erp_outbox_scrape_success{service="notification"}'
+        values: '1+0x4'
+      - series: 'erp_outbox_source_ready{service="inventory"}'
+        values: '0+0x4'
+      - series: 'erp_outbox_source_ready{service="procurement"}'
+        values: '1 0 0 0 1'
+    alert_rule_test:
+      - {alertname: OutboxSourceLost, eval_time: 75s, exp_alerts: []}
+      - alertname: OutboxSourceLost
+        eval_time: 90s
+        exp_alerts:
+          - exp_labels: {service: procurement}
+            exp_annotations:
+              summary: "procurement Outbox 수집 대상 사라짐. DB 스키마와 배포 이력 확인"
+      - {alertname: OutboxSourceLost, eval_time: 2m, exp_alerts: []}
+      - {alertname: OutboxQueryFailed, eval_time: 2m, exp_alerts: []}
+  - name: "조회 실패와 누락은 서비스별로 감지하고 다른 서비스의 유효한 경보는 유지한다"
+    interval: 30s
+    input_series:
+      - series: 'up{job="outbox"}'
+        values: '1+0x4'
+      - series: erp_outbox_last_scan_timestamp_seconds
+        values: '0+30x4'
+      - series: 'erp_outbox_scrape_success{service="procurement"}'
+        values: '1 0 0 0 1'
+      - series: 'erp_outbox_source_ready{service="procurement"}'
+        values: '1 stale'
+      - series: 'erp_outbox_failed{service="procurement"}'
+        values: '2+0x4'
+      - series: 'erp_outbox_scrape_success{service="notification"}'
+        values: '1+0x4'
+      - series: erp_notification_delivery_failed
+        values: '1+0x4'
+    alert_rule_test:
+      - alertname: OutboxQueryFailed
+        eval_time: 90s
+        exp_alerts:
+          - exp_labels: {service: procurement}
+            exp_annotations:
+              summary: "procurement 지표 조회 실패. 수집기 DB 연결과 조회 권한 확인"
+          - exp_labels: {service: inventory}
+            exp_annotations:
+              summary: "inventory 지표 조회 실패. 수집기 DB 연결과 조회 권한 확인"
+      - {alertname: OutboxSourceLost, eval_time: 90s, exp_alerts: []}
+      - {alertname: OutboxFailed, eval_time: 90s, exp_alerts: []}
+      - alertname: NotificationDeliveryFailed
+        eval_time: 90s
+        exp_alerts:
+          - exp_annotations:
+              summary: "인앱 알림 전달 실패. 알림 서비스의 전달 처리 로그 확인"
+  - name: "조회 중단과 시각 지표 누락 및 수집기 중단은 하나의 경보로 처리한다"
+    interval: 15s
+    input_series:
+      - series: 'up{job="outbox"}'
+        values: '1+0x14 0 1'
+      - series: erp_outbox_last_scan_timestamp_seconds
+        values: '0+0x13 stale _ 240'
+      - series: 'erp_outbox_scrape_success{service="notification"}'
+        values: '1+0x16'
+      - series: erp_notification_delivery_failed
+        values: '1+0x16'
+    alert_rule_test:
+      - {alertname: OutboxCollectorUnavailable, eval_time: 3m, exp_alerts: []}
+      - alertname: OutboxCollectorUnavailable
+        eval_time: 195s
+        exp_alerts:
+          - exp_annotations:
+              summary: "Outbox 수집 중단. 수집기 상태와 마지막 DB 조회 시각 확인"
+      - alertname: OutboxCollectorUnavailable
+        eval_time: 225s
+        exp_alerts:
+          - exp_annotations:
+              summary: "Outbox 수집 중단. 수집기 상태와 마지막 DB 조회 시각 확인"
+      - {alertname: OutboxQueryFailed, eval_time: 225s, exp_alerts: []}
+      - {alertname: NotificationDeliveryFailed, eval_time: 195s, exp_alerts: []}
+      - {alertname: OutboxCollectorUnavailable, eval_time: 4m, exp_alerts: []}
+  - name: "마지막 조회가 최근이어도 수집기 연결 실패와 대상 삭제를 감지한다"
+    interval: 15s
+    input_series:
+      - series: 'up{job="outbox"}'
+        values: '0+0x4 stale'
+      - series: erp_outbox_last_scan_timestamp_seconds
+        values: '0+0x6'
+    alert_rule_test:
+      - {alertname: OutboxCollectorUnavailable, eval_time: 45s, exp_alerts: []}
+      - alertname: OutboxCollectorUnavailable
+        eval_time: 1m
+        exp_alerts:
+          - exp_annotations:
+              summary: "Outbox 수집 중단. 수집기 상태와 마지막 DB 조회 시각 확인"
+      - alertname: OutboxCollectorUnavailable
+        eval_time: 90s
+        exp_alerts:
+          - exp_annotations:
+              summary: "Outbox 수집 중단. 수집기 상태와 마지막 DB 조회 시각 확인"
+      - {alertname: OutboxQueryFailed, eval_time: 90s, exp_alerts: []}

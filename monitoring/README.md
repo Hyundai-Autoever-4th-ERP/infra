@@ -8,7 +8,7 @@
 2. 개인 Grafana 계정으로 로그인한다. 기존 팀원 네 명의 아이디는 Jenkins와 같고 비밀번호는 별도다. 처음 로그인하면 프로필에서 초기 비밀번호를 변경한다.
 3. **Gateway 지표 수집**이 정상인지 확인한 뒤 **Redis 차단 키 조회**와 **공개 도메인 · 서비스 상태**를 본다. Gateway 지표가 끊기면 Redis 상태도 판단할 수 없다.
 
-대시보드에는 9개 패널이 있고 기본 새로고침 간격은 15초다. 요청량과 HTTP 오류, 응답 시작까지 걸린 시간, Gateway의 CPU와 JVM 메모리도 확인할 수 있다.
+개발 서버 개요에는 9개 패널이 있고 기본 새로고침 간격은 15초다. 요청량과 HTTP 오류, 응답 시작까지 걸린 시간, Gateway의 CPU와 JVM 메모리도 확인할 수 있다.
 
 | 권한 | 사용 범위 |
 | --- | --- |
@@ -26,13 +26,44 @@
 | 특정 서비스만 1분 이상 실패 | 공개 도메인의 해당 `/health/서비스명`과 서비스 로그를 확인한다. 6개가 함께 실패하면 DNS, TLS와 Nginx도 확인한다. |
 | 같은 Gateway 라우트에 속한 URL의 최근 5분간 5xx 합계가 3건 이상인 상태가 30초간 지속 | 사용자에게 응답 헤더의 `X-Request-Id`만 받아 Gateway 로그의 `requestId`로 찾는다. 연동한 서비스에서는 같은 값으로 요청을 따라갈 수 있다. |
 
-[경보 규칙](alerts.yml)의 현재 상태는 Prometheus의 `/alerts`에서 확인한다. 외부 메시지는 발송하지 않는다. 응답 시간 패널은 Gateway가 응답을 시작할 때까지 걸린 시간을 보여 준다. 스트림을 열어 둔 시간은 제외한다.
+[경보 규칙](alerts.yml)의 현재 상태는 Prometheus의 `/alerts`에서 확인한다. 응답 시간 패널은 Gateway가 응답을 시작할 때까지 걸린 시간을 보여 준다. 스트림을 열어 둔 시간은 제외한다.
+
+## 알림이 늦을 때
+
+[Outbox와 인앱 전달 현황](https://cog-monitor.duckdns.org/d/erp-outbox)에서 먼저 마지막 조회 시각과 서비스별 연결 상태를 본다. Outbox는 구매·재고 서비스가 보내야 할 알림을 전송 전에 저장하는 곳이다. 발신이 늦은 경우와 알림 서비스가 접수한 뒤 전달에 실패한 경우는 따로 확인한다.
+
+| 화면 표시 | 확인할 내용 |
+| --- | --- |
+| 미연결 | 발신 테이블이 없어 대기·실패 건수를 알 수 없다. 처음부터 테이블이 없던 서비스에는 장애 메일이 오지 않는다. |
+| 조회 실패 | DB 접속 권한, 테이블 구조와 상태값을 확인한다. 조회에 실패하면 기존 건수를 숨긴다. |
+| 조회 성공 | 대기 건수와 가장 오래 기다린 시간, 재시도 중인 건수와 최종 실패 건수를 확인한다. |
+| 인앱 전달 실패 | 알림 서비스가 접수한 뒤 전달에 실패한 기록이다. 발신 테이블이 없어도 집계한다. |
+
+| 경보 조건 | 지속 시간 | 먼저 확인할 곳 |
+| --- | --- | --- |
+| 대기 10건 이상 또는 최장 대기 5분 이상 | 2분 | 발행 작업이 실행 중인지, 알림 서비스가 응답하는지 확인한다. |
+| 재시도 중인 건이 1건 이상 | 5분 | 마지막 전송 오류와 다음 시도 시각을 확인한다. |
+| 최종 실패 또는 인앱 전달 실패가 각각 1건 이상 | 1분 | 실패한 단계의 로그와 재처리 가능 여부를 확인한다. |
+| 수집이 끊기거나 마지막 조회 후 120초 초과 | 1분 | 수집기와 내부 Nginx를 확인한다. |
+| DB 조회 오류 또는 최근 24시간 내 연결됐던 발신 테이블 사라짐 | 1분 | DB 연결과 최근 스키마 변경을 확인한다. |
+
+[수집기](collect-outbox.sh)는 기존 서비스 계정으로 TLS 인증서를 검증하고 [읽기 전용 집계](outbox.sql)를 마친 뒤 30초간 대기한다. SQL 실행은 3초로 제한한다. 이벤트 본문과 사용자 정보는 내보내지 않는다.
+
+- 구매·재고 DB의 `public.notification_outbox` 또는 우선순위가 높은 `public.erp_outbox_monitor` 뷰에서 `status`, `created_at`, `attempt_count`를 읽는다. 다른 구조를 쓰면 해당 컬럼과 상태값을 제공하는 뷰가 필요하다.
+- 대기는 `PENDING`, `PROCESSING`, `RETRY`, `RETRYING`을 포함한다. 재시도는 `RETRY`, `RETRYING`, 이미 시도한 `PENDING`이며 대기 건수와 중복된다. 최종 실패는 `FAILED`, `DEAD`, `DEAD_LETTER`다. 처리한 기록은 `SENT`, `PUBLISHED`, `SUCCEEDED`로 구분한다.
+- 인앱 전달 실패는 알림 DB의 `notification_deliveries`에서 채널이 `INAPP`이고 상태가 `FAILED`인 전체 건수다. 실패가 이력으로 남으면 경보도 계속된다.
+
+## 장애 메일을 받으려면
+
+Prometheus가 [경보](alerts.yml)를 판정하면 [Alertmanager](alertmanager.yml)가 AWS SNS로 보낸다. 서울 리전의 `erp-dev-monitoring-alerts` 주제에서 개발 EC2 역할에 이 주제의 `sns:Publish` 권한을 부여한다. 수신자는 이메일 구독을 등록하고 AWS 확인 메일의 **Confirm subscription**을 한 번 누른다. 개인 주소와 AWS 키는 저장소에 적지 않는다.
+
+첫 경보는 15초 대기 후 전송한다. 같은 그룹의 변경은 1분 간격으로 전달하고, 계속되는 경보는 4시간마다 반복한다. 장애와 해제 메일에는 한국 시간과 확인할 화면이 표시된다. 수집이 끊기거나 연결 이력이 24시간을 넘겨도 경보가 해제될 수 있으므로 **조회 성공**과 실제 건수를 함께 확인한다.
 
 ## 운영자용 내부 접속
 
 개발 EC2의 [Nginx](nginx-grafana.conf)는 모니터링 도메인의 HTTPS 요청을 Grafana(`127.0.0.1:13000`)로 전달한다. Grafana는 [서버 내부 데이터 소스](provisioning/datasources/prometheus.yaml)를 통해 Prometheus를 조회한다.
 
-Prometheus(`19090`), Gateway 지표(`19091`), 상태 점검 도구(`19115`)는 EC2 내부에서만 접근한다. Prometheus의 경보를 직접 확인할 때만 AWS 세션 권한으로 아래 명령을 실행하고 [로컬 경보 화면](http://127.0.0.1:19090/alerts)을 연다.
+Prometheus(`19090`), Gateway·Outbox 지표(`19091`), Alertmanager(`19093`), 상태 점검 도구(`19115`)는 EC2 내부에서만 접근한다. Prometheus의 경보를 직접 확인할 때만 AWS 세션 권한으로 아래 명령을 실행하고 [로컬 경보 화면](http://127.0.0.1:19090/alerts)을 연다.
 
 ```sh
 aws ssm start-session --target "$ERP_DEV_INSTANCE_ID" \
@@ -45,8 +76,8 @@ aws ssm start-session --target "$ERP_DEV_INSTANCE_ID" \
 ## 최초 설치와 검증
 
 1. 해당 버전의 `compose.dev.yaml`과 `monitoring/`을 개발 EC2의 `/opt/erp`에 반영한다. Jenkins에서 같은 커밋의 Gateway를 배포한다.
-2. 슬롯 전환이 끝난 뒤 서버에서 관리자 권한으로 아래 명령을 실행한다. 모니터링 컨테이너만 재생성하고 기존 데이터 볼륨을 유지한다.
-3. 마지막 줄에서 패널 9개, 데이터 소스, Redis 조회와 6개 서비스가 모두 통과했는지 확인한다. 새 서버라면 다음 절의 HTTPS 설정도 진행한다.
+2. 위의 SNS 주제와 권한, `/opt/erp/.env`의 구매·재고·알림 DB 주소와 비밀번호를 확인한다. [준비 스크립트](prepare-alerting.sh)는 인스턴스 역할로 계정 번호를 조회하고 RDS 인증서 묶음을 준비한다. 슬롯 전환이 끝난 뒤 서버에서 관리자 권한으로 아래 명령을 실행한다. 모니터링 컨테이너만 재생성하고 기존 데이터 볼륨을 유지한다.
+3. 두 화면의 패널 20개, 경보 규칙, Alertmanager, Redis 조회와 6개 서비스가 통과했는지 확인한다. 발신 테이블 연결 여부와 인앱 실패 건수는 별도로 출력한다. 새 서버라면 다음 절의 HTTPS 설정도 진행한다.
 
 ```sh
 cd /opt/erp/monitoring
@@ -54,7 +85,7 @@ cd /opt/erp/monitoring
 ./verify.sh
 ```
 
-설치 전에는 저장소 루트에서 `sh ci/check-monitoring.sh`로 수집 설정과 경보 규칙을 검사할 수 있다. 모니터링만 중지할 때는 같은 서버 디렉터리에서 `GRAFANA_PASSWORD_FILE=/opt/erp/.monitoring/grafana-password docker compose stop`을 실행한다.
+설치 전에는 저장소 루트에서 `sh ci/check-monitoring.sh`로 수집 설정과 경보 규칙을 검사할 수 있다. 모니터링만 중지할 때는 같은 서버 디렉터리에서 `GRAFANA_PASSWORD_FILE=/opt/erp/.monitoring/grafana-password docker compose --env-file /opt/erp/.env stop`을 실행한다.
 
 ## Grafana HTTPS 설정과 갱신
 
@@ -70,7 +101,7 @@ cd /opt/erp/monitoring
 
 ## 용량과 한계
 
-세 컨테이너의 메모리 제한 합계는 640 MiB, CPU 제한 합계는 0.7코어다. Prometheus 보존 기간은 최대 48시간이며 블록 용량은 180 MB를 목표로 한다. 쓰기 로그(WAL), 현재 수집 중인 데이터, 이미지와 Grafana 저장 공간도 고려한다. `df -h /`와 `docker stats --no-stream`으로 실제 여유를 확인한다.
+다섯 컨테이너의 메모리 제한 합계는 784 MiB, CPU 제한 합계는 0.9코어다. Prometheus 보존 기간은 최대 48시간이며 블록 용량은 180 MB를 목표로 한다. 쓰기 로그(WAL), 현재 수집 중인 데이터, 이미지와 Grafana 저장 공간도 고려한다. `df -h /`와 `docker stats --no-stream`으로 실제 여유를 확인한다.
 
 서비스와 같은 개발 EC2에 있으므로 인스턴스가 멈추면 이 대시보드도 함께 멈춘다. 인스턴스 중단 감지는 외부 상태 점검이 필요하다.
 
