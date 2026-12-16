@@ -37,7 +37,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "management.endpoints.web.exposure.include=health,prometheus")
 class DomainRouteTest {
     private static final String TEST_SECRET = Base64.getEncoder().encodeToString(Jwts.SIG.HS256.key().build().getEncoded());
     private static final SecretKey SIGNING_KEY = io.jsonwebtoken.security.Keys.hmacShaKeyFor(TEST_SECRET.getBytes(StandardCharsets.UTF_8));
@@ -77,6 +78,29 @@ class DomainRouteTest {
             upstreams.add(upstream);
             properties.add(domain.toUpperCase(java.util.Locale.ROOT) + "_SERVICE_URL",
                     () -> "http://127.0.0.1:" + upstream.getAddress().getPort());
+        }
+    }
+
+    @Test
+    void exportsResponseBucketsByRouteAndStatus(@LocalServerPort int port) throws Exception {
+        var response = callVendors(port, accessToken("B001", "ACTIVE"));
+        assertEquals(200, response.statusCode());
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/actuator/prometheus"))
+                .timeout(Duration.ofSeconds(5)).GET().build();
+        var scrape = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, scrape.statusCode());
+
+        var samples = scrape.body().lines()
+                .filter(line -> line.startsWith("erp_gateway_response_seconds_"))
+                .filter(line -> line.contains("route=\"procurement\"") && line.contains("status=\"200\""))
+                .toList();
+        assertTrue(samples.stream().anyMatch(line -> line.startsWith("erp_gateway_response_seconds_count{")));
+        assertTrue(samples.stream().anyMatch(line -> line.startsWith("erp_gateway_response_seconds_sum{")));
+        var buckets = samples.stream().filter(line -> line.startsWith("erp_gateway_response_seconds_bucket{")).toList();
+        var limits = List.of("0.005", "0.01", "0.025", "0.05", "0.1", "0.25", "0.5", "1.0", "2.5", "5.0", "10.0", "+Inf");
+        assertEquals(limits.size(), buckets.size(), buckets::toString);
+        for (String limit : limits) {
+            assertTrue(buckets.stream().anyMatch(line -> line.contains("le=\"" + limit + "\"")), buckets::toString);
         }
     }
 

@@ -41,9 +41,23 @@ for attempt in range(30):
         outbox = grafana("/api/dashboards/uid/erp-outbox")["dashboard"]
         if len(outbox["panels"]) != 11:
             raise ValueError("Outbox dashboard unavailable")
-        for panel in dashboard["panels"] + outbox["panels"]:
+        uids = ["erp-dev", "erp-outbox", "erp-api", "erp-infra", "erp-containers", "erp-db", "erp-cicd", "erp-logs"]
+        boards = [grafana("/api/dashboards/uid/" + uid)["dashboard"] for uid in uids]
+        if grafana("/api/datasources/uid/erp-loki/health")["status"] != "OK":
+            raise ValueError("Loki health check failed")
+        for board in boards:
+            if board["uid"] not in uids or len(board["links"]) != len(uids) - 1:
+                raise ValueError("Dashboard or navigation missing")
+            metrics(board["annotations"]["list"][0]["expr"])
+        for panel in [p for board in boards if board["uid"] != "erp-logs" for p in board["panels"]]:
             for target in panel.get("targets", []):
                 metrics(target["expr"])
+        for expr in ['up{job="node"} == 1', 'up{job="cadvisor"} == 1', 'node_textfile_scrape_error == 0',
+                     'node_filesystem_avail_bytes{mountpoint="/"} > 0', 'erp_container_memory_working_set_bytes',
+                     'erp_container_cpu_cores', 'erp_rds_connections', 'erp_rds_cpu_percent',
+                     'time() - erp_collector_timestamp_seconds < 240']:
+            if not metrics(expr):
+                raise ValueError("Missing infrastructure measurement: " + expr)
         if not prometheus("alertmanagers")["activeAlertmanagers"]:
             raise ValueError("No Alertmanager discovered")
         rules = [r for group in prometheus("rules")["groups"] for r in group["rules"]]
@@ -62,7 +76,10 @@ for attempt in range(30):
         sources = {s["metric"]["service"]: s["value"][1] for s in metrics("erp_outbox_source_ready")}
         if set(sources) != {"procurement", "inventory"} or set(sources.values()) - {"0", "1"}:
             raise ValueError("Outbox readiness unavailable")
-        print("Grafana 9 + 11 panels, Prometheus, Alertmanager, Redis blocklist and 6 service probes OK")
+        print("Grafana", len(boards), "dashboards,", sum(len(b["panels"]) for b in boards), "panels")
+        print("Prometheus, Loki, node, cAdvisor, RDS, Alertmanager, Redis blocklist and 6 service probes OK")
+        print("Completed Jenkins jobs:", len(metrics("erp_jenkins_build_number")))
+        print("Gateway histogram buckets:", len(metrics("erp_gateway_response_seconds_bucket")))
         print("Outbox sources (1 connected, 0 unconfigured):", sources)
         print("In-app failures:", metrics("erp_notification_delivery_failed")[0]["value"][1])
         break

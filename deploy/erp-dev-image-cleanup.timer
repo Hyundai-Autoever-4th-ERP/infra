@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for unused ERP images after boot and hourly
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=1h
+Unit=erp-dev-image-cleanup.service
+
+[Install]
+WantedBy=timers.target

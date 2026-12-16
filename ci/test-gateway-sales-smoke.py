@@ -16,15 +16,26 @@ ROUTES = {
 }
 
 
+def page(content=None):
+    rows = [] if content is None else content
+    return {"content": rows, "page": 0, "size": 1, "totalElements": len(rows), "totalPages": len(rows)}
+
+
+USER = {"employeeNumber": "tester", "role": "HQ_STAFF", "userStatus": "ACTIVE"}
+ADMIN_PATH = "/api/users?page=0&size=20"
+
+
 class Handler(BaseHTTPRequestHandler):
     def reply(self, body):
-        self.send_response(200)
+        self.send_response(self.server.status.get(self.path, 200))
+        for name, value in self.server.headers.get(self.path, []):
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body.encode())
 
     def do_GET(self):
-        if self.path.startswith("/docs/"):
-            domain = self.path.split("/")[-1]
+        if self.path == "/v3/api-docs" or self.path.startswith("/docs/"):
+            domain = "auth" if self.path == "/v3/api-docs" else self.path.split("/")[-1]
             paths = {ROUTES[domain]: {"post" if domain == "auth" else "get": {}}}
             if domain == "sales":
                 paths = self.server.sales_paths
@@ -33,11 +44,20 @@ class Handler(BaseHTTPRequestHandler):
             self.reply("swagger-ui-bundle")
         else:
             self.server.calls.append(self.path)
-            data = [] if self.path == ROUTES["inventory"] else {"content": []}
+            self.server.auth[self.path] = self.headers.get("Authorization")
+            data = [] if self.path == ROUTES["inventory"] else page()
+            if self.path == "/api/users/me":
+                data = self.server.profile
+            elif self.path == ADMIN_PATH:
+                data = self.server.users
             self.reply(json.dumps(getattr(self.server, "response", {"success": True, "error": None, "data": data})))
 
     def do_POST(self):
-        self.reply(json.dumps({"employeeNumber": "tester", "role": "HQ_STAFF", "accessToken": "test"}))
+        login = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        account = login["employeeNumber"]
+        role = self.server.admin_role if account == "test-admin" else "HQ_STAFF"
+        self.reply(json.dumps({"employeeNumber": account, "role": role, "accessToken": "secret-" + account,
+                                    "passwordChangeRequired": getattr(self.server, "pending", False)}))
 
     def log_message(self, *args):
         pass
@@ -47,6 +67,12 @@ class SalesSmoke(unittest.TestCase):
     def setUp(self):
         server = self.server = HTTPServer(("127.0.0.1", 0), Handler)
         server.calls = []
+        server.status = {}
+        server.auth = {}
+        server.headers = {}
+        server.profile = USER
+        server.users = {"content": [USER]}
+        server.admin_role = "ADMIN"
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(server.server_close)
@@ -60,21 +86,39 @@ class SalesSmoke(unittest.TestCase):
         for name in ("auth", "procurement"):
             (root / (name + "-login.json")).write_text('{"employeeNumber":"tester"}')
 
-    def check(self, domain, paths, allow_empty=False):
+        self.admin = root / "auth-admin-login.json"
+
+    def check(self, domain, paths=None, allow_empty=False, slot=""):
         self.server.sales_paths = paths
         env = dict(os.environ, ERP_SMOKE_BASE="http://127.0.0.1:%d" % self.server.server_port,
-                   ERP_EXPECT_EMPTY_SALES=str(allow_empty).lower())
+                   ERP_SMOKE_EXPECTED_SLOT=slot, ERP_EXPECT_EMPTY_SALES=str(allow_empty).lower())
         return subprocess.run(["sh", str(self.script), domain], env=env, capture_output=True, text=True)
 
+    def test_first_login_must_be_rejected_only_for_password_change(self):
+        self.server.pending = True
+        self.server.status["/api/users/me"] = 403
+        self.server.response = {"error": {"code": "PASSWORD_CHANGE_REQUIRED"}}
+        result = self.check("erp-auth")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("SKIPPED active profile", result.stdout)
+        self.server.response["error"]["code"] = "ACCOUNT_SUSPENDED"
+        self.assertNotEqual(self.check("erp-auth").returncode, 0)
+        self.server.response["error"]["code"] = "PASSWORD_CHANGE_REQUIRED"
+        self.server.status["/api/users/me"] = 500
+        self.assertNotEqual(self.check("erp-auth").returncode, 0)
+        self.server.status["/api/users/me"] = 403
+        (self.admin.parent / "auth-profile-login.json").write_text('{"employeeNumber":"tester"}')
+        self.assertNotEqual(self.check("erp-auth").returncode, 0)
+
     def test_page_contract(self):
-        page = {"content": []}
+        valid = page()
         cases = [
-            ({"success": True, "error": None, "data": page}, True),
-            ({"success": False, "error": {"code": "FAILED"}, "data": page}, False),
-            ({"success": True, "error": {"code": "FAILED"}, "data": page}, False),
+            ({"success": True, "error": None, "data": valid}, True),
+            ({"success": False, "error": {"code": "FAILED"}, "data": valid}, False),
+            ({"success": True, "error": {"code": "FAILED"}, "data": valid}, False),
             ({"success": True, "error": None, "data": {"content": None}}, False),
-            ({"success": True, "data": page}, False),
-            ({"data": page, "error": None}, False),
+            ({"success": True, "data": valid}, False),
+            ({"data": valid, "error": None}, False),
         ]
         for domain in ("item", "notification", "sales"):
             for response, accepted in cases:
@@ -82,6 +126,92 @@ class SalesSmoke(unittest.TestCase):
                     self.server.response = response
                     result = self.check("erp-" + domain, {ROUTES["sales"]: {"get": {}}})
                     self.assertEqual(result.returncode == 0, accepted, result.stderr)
+
+    def test_auth_me_and_optional_admin(self):
+        result = self.check("erp-auth")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("SKIPPED GET /api/users", result.stdout)
+        self.assertEqual(self.server.calls, ["/api/users/me"])
+        self.admin.write_text('{"employeeNumber":"test-admin"}')
+        result = self.check("erp-auth")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("SKIPPED", result.stdout)
+        self.assertEqual(self.server.auth["/api/users/me"], "Bearer secret-tester")
+        self.assertEqual(self.server.auth[ADMIN_PATH], "Bearer secret-test-admin")
+        self.assertNotIn("secret-", result.stdout + result.stderr)
+
+    def test_auth_candidate_uses_direct_router_for_both_accounts(self):
+        root = self.script.parent
+        docker = root / "docker"
+        docker.write_text("""#!/bin/sh
+set -eu
+test "$1" = exec
+shift
+if [ "$1" = -i ]; then shift; fi
+test "$1" = router
+shift
+exec "$@"
+""")
+        docker.chmod(0o755)
+        self.admin.write_text('{"employeeNumber":"test-admin"}')
+        env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
+                   ERP_SMOKE_BASE="http://127.0.0.1:1", ERP_SMOKE_EXPECTED_SLOT="")
+        result = subprocess.run(
+            ["sh", str(self.script), "erp-auth", "candidate", "127.0.0.1:%d" % self.server.server_port, "router"],
+            env=env, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.server.calls, ["/api/users/me", ADMIN_PATH])
+        self.assertEqual(self.server.auth[ADMIN_PATH], "Bearer secret-test-admin")
+
+    def test_auth_mismatched_or_inactive_profile_fails(self):
+        for invalid in (dict(USER, employeeNumber="other-user"), dict(USER, userStatus="SUSPENDED")):
+            self.server.profile = invalid
+            result = self.check("erp-auth")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("other-user", result.stdout + result.stderr)
+        self.server.profile = USER
+        self.server.status["/api/users/me"] = 403
+        self.assertNotEqual(self.check("erp-auth").returncode, 0)
+
+    def test_configured_admin_errors_cannot_skip(self):
+        self.admin.write_text("")
+        self.assertNotEqual(self.check("erp-auth").returncode, 0)
+        self.admin.write_text('{"employeeNumber":"test-admin"}')
+        self.server.admin_role = "HQ_STAFF"
+        self.assertNotEqual(self.check("erp-auth").returncode, 0)
+        self.assertNotIn(ADMIN_PATH, self.server.calls)
+        self.server.admin_role = "ADMIN"
+        self.server.users = {"content": ["private-data"]}
+        self.assertNotEqual(self.check("erp-auth").returncode, 0)
+        self.server.status[ADMIN_PATH] = 500
+        result = self.check("erp-auth")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("returned 500", result.stderr)
+        for value in ("secret-", "private-data", "test-admin", "SKIPPED"):
+            self.assertNotIn(value, result.stdout + result.stderr)
+
+    def test_page_metadata_and_row_shape(self):
+        for domain, row in (("item", {"id": 1, "sku": "A", "name": "part", "active": False}),
+                            ("notification", {"id": 1, "type": "ORDER", "summary": "order", "createdAt": "time"})):
+            valid = page([row])
+            for data in (valid, dict(valid, page=True), dict(valid, totalPages=0), {"content": []},
+                         dict(valid, content=[{"id": 1}]), dict(valid, content=[row, row])):
+                with self.subTest(domain=domain, data=data):
+                    self.server.response = {"success": True, "error": None, "data": data}
+                    result = self.check("erp-" + domain)
+                    self.assertEqual(result.returncode == 0, data is valid, result.stderr)
+
+    def test_public_business_request_must_hit_expected_slot(self):
+        for domain in ("auth", "item", "notification"):
+            path = "/api/users/me" if domain == "auth" else ROUTES[domain] + "?size=1"
+            header = "X-ERP-" + domain.title() + "-Slot"
+            self.server.headers[ROUTES["auth"]] = [("X-ERP-Auth-Slot", "green")]
+            for values in ([], ["blue"], ["blue", "green"], ["green"]):
+                with self.subTest(domain=domain, values=values):
+                    self.server.headers[path] = [(header, value) for value in values]
+                    result = self.check("erp-" + domain, slot="green")
+                    self.assertEqual(result.returncode == 0, values == ["green"], result.stderr)
 
     def test_item_peer_requires_200_and_success(self):
         root = self.script.parent
@@ -98,7 +228,7 @@ class SalesSmoke(unittest.TestCase):
                 with self.subTest(mode=mode, status=status, success=success):
                     env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
                                ERP_SMOKE_BASE="http://127.0.0.1:%d" % self.server.server_port,
-                               BODY=json.dumps({"data": {"content": []}, "success": success, "error": None}),
+                               BODY=json.dumps({"data": page(), "success": success, "error": None}),
                                STATUS=status)
                     result = subprocess.run(
                         ["sh", str(self.script), "erp-item", "item-peer", "item-blue", mode, "other", "curl"],
@@ -110,6 +240,16 @@ class SalesSmoke(unittest.TestCase):
         result = self.check("api-gateway", {ROUTES["sales"]: {"get": {}}})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(ROUTES["sales"] + "?size=10", self.server.calls)
+
+    def test_gateway_slot_checked_on_business_calls(self):
+        paths = {ROUTES["sales"]: {"get": {}}}
+        self.assertEqual(self.check("api-gateway", paths).returncode, 0)
+        for path in self.server.calls + [ROUTES["auth"]]:
+            self.server.headers[path] = [("X-ERP-Gateway-Slot", "blue")]
+        result = self.check("api-gateway", paths, slot="blue")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.server.headers["/api/users/me"] = [("X-ERP-Gateway-Slot", "green")]
+        self.assertNotEqual(self.check("api-gateway", paths, slot="blue").returncode, 0)
 
     def test_gateway_rejects_empty_even_with_bootstrap_flag(self):
         result = self.check("api-gateway", {}, allow_empty=True)

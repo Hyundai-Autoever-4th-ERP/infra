@@ -22,6 +22,7 @@ class Recovery(unittest.TestCase):
         self.write("live", BASE)
         self.write("deployed.env", "GATEWAY_IMAGE=" + BASE + "\n")
         self.write("accepted", BASE)
+        self.write("list-old-images.py", 'import sys; assert sys.argv[1:] == ["registry", "--check-space"]')
         self.write("aws", "exit 0")
         self.write("flock", "exit 0")
         self.write("sync", "exit 0")

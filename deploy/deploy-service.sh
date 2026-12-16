@@ -166,8 +166,13 @@ if [ "$operation" != deploy ]; then
     esac
     exit 0
 fi
+# Only new deployments need pull capacity. Recovery must remain possible on a full disk.
+check_disk() {
+    python3 ./list-old-images.py "$DEV_ECR_REGISTRY" --check-space
+}
 if [ "$service" = erp-auth ]; then
     # Slot deployment uses --no-deps. Bring up the shared store first.
+    check_disk
     compose up -d --wait --wait-timeout 90 redis
     credentials=/opt/erp/smoke-headers/auth-login.json
     if [ ! -r "$credentials" ] || [ ! -s "$credentials" ]; then
@@ -194,6 +199,7 @@ export DOCKER_CONFIG
 DOCKER_CONFIG=$(mktemp -d)
 trap 'rm -rf "$DOCKER_CONFIG"; observe after' EXIT
 observe before
+check_disk
 aws ecr get-login-password --region "${AWS_REGION:?}" > "$DOCKER_CONFIG/password"
 docker login --username AWS --password-stdin "$DEV_ECR_REGISTRY" < "$DOCKER_CONFIG/password"
 rm "$DOCKER_CONFIG/password"
