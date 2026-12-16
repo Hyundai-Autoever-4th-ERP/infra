@@ -4,7 +4,22 @@ global:
   scrape_timeout: 6s
 rule_files:
   - alerts.yml
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["127.0.0.1:19093"]
 scrape_configs:
+  - job_name: outbox
+    metrics_path: /outbox
+    static_configs:
+      - targets: ["127.0.0.1:19091"]
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["127.0.0.1:19093"]
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'alertmanager_notifications(_failed)?_total'
+        action: keep
   - job_name: gateway
     metrics_path: /actuator/prometheus
     static_configs:

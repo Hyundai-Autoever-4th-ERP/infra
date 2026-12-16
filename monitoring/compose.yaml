@@ -16,6 +16,46 @@ services:
     volumes: ["./probes.yml:/etc/probes.yml:ro"]
     mem_limit: 64m
     cpus: 0.10
+  outbox:
+    image: postgres:17@sha256:87c8b42f423b45d5247e6aa8fdb2e7762fec164c68a50fe3eb07e7bfcaf4dbcf
+    entrypoint: ["/bin/sh", "/collector/collect-outbox.sh"]
+    user: "999:999"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: json-file
+      options: {max-size: "2m", max-file: "2"}
+    environment:
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /collector/rds.pem
+      INVENTORY_DB_URL: ${INVENTORY_DB_URL:?Set inventory JDBC URL}
+      INVENTORY_DB_PASSWORD: ${INVENTORY_DB_PASSWORD:?Set inventory password}
+      PROCUREMENT_DB_URL: ${PROCUREMENT_DB_URL:?Set procurement JDBC URL}
+      PROCUREMENT_DB_PASSWORD: ${PROCUREMENT_DB_PASSWORD:?Set procurement password}
+      NOTIFICATION_DB_URL: ${NOTIFICATION_DB_URL:?Set notification JDBC URL}
+      NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD:?Set notification password}
+    volumes:
+      - ./collect-outbox.sh:/collector/collect-outbox.sh:ro
+      - ./outbox.sql:/collector/outbox.sql:ro
+      - /opt/erp/.monitoring/rds.pem:/collector/rds.pem:ro
+      - /var/lib/erp-outbox:/metrics
+    mem_limit: 48m
+    cpus: 0.10
+  alertmanager:
+    <<: *private
+    image: prom/alertmanager:v0.28.1@sha256:27c475db5fb156cab31d5c18a4251ac7ed567746a2483ff264516437a39b15ba
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --web.listen-address=127.0.0.1:19093
+      - --cluster.listen-address=
+      - --storage.path=/alertmanager
+    volumes:
+      - /opt/erp/.monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alerts:/alertmanager
+    mem_limit: 96m
+    cpus: 0.10
   prometheus:
     <<: *private
     image: prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
@@ -62,5 +102,6 @@ services:
     mem_limit: 256m
     cpus: 0.30
 volumes:
+  alerts: {}
   metrics: {}
   grafana: {}

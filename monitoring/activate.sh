@@ -11,8 +11,9 @@ if [ ! -s "$GRAFANA_PASSWORD_FILE" ]; then
 fi
 chown 472:472 "$GRAFANA_PASSWORD_FILE"
 chmod 400 "$GRAFANA_PASSWORD_FILE"
-docker compose config -q
-docker compose pull --policy missing
+./prepare-alerting.sh
+docker compose --env-file /opt/erp/.env config -q
+docker compose --env-file /opt/erp/.env pull --policy missing
 target=/etc/nginx/conf.d/erp-metrics.conf
 backup=$(mktemp)
 trap 'rm -f "$backup"' EXIT
@@ -24,4 +25,4 @@ if ! nginx -t; then
 fi
 systemctl reload nginx
 # Recreate to pick up new config files, while keeping the TSDB and Grafana volumes.
-docker compose up -d --force-recreate
+docker compose --env-file /opt/erp/.env up -d --force-recreate

@@ -1,0 +1,26 @@
+route:
+  receiver: erp-email
+  group_by: [alertname, service, instance, route, test]
+  group_wait: 15s
+  group_interval: 1m
+  repeat_interval: 4h
+receivers:
+  - name: erp-email
+    sns_configs:
+      - topic_arn: __ERP_SNS_TOPIC_ARN__
+        sigv4:
+          region: ap-northeast-2
+        send_resolved: true
+        subject: >-
+          [ERP 개발{{ if eq .CommonLabels.test "yes" }} 점검{{ end }}] {{ if eq .Status "firing" }}장애 발생{{ else }}경보 해제{{ end }} · {{ if eq .CommonLabels.service "procurement" }}구매 {{ else if eq .CommonLabels.service "inventory" }}재고 {{ else if eq .CommonLabels.service "notification" }}알림 {{ end }}{{ if match "^Outbox" .CommonLabels.alertname }}알림 발송{{ else if eq .CommonLabels.alertname "NotificationDeliveryFailed" }}인앱 알림{{ else }}서비스 상태{{ end }}
+        message: |
+          {{ if eq .CommonLabels.test "yes" }}[전송 점검] 실제 장애가 아닙니다.{{ end }}
+          {{ if eq .Status "firing" }}개발 서버에서 다음 경보가 발생했습니다.{{ else }}다음 경보가 해제됐습니다. 대시보드에서 지표 수집 상태와 정상 복귀를 확인해 주세요.{{ end }}
+          {{ range .Alerts }}
+          {{ .Annotations.summary }}
+          {{ if .Labels.route }}요청 경로  {{ .Labels.route }}{{ end }}
+          발생 시각  {{ .StartsAt | tz "Asia/Seoul" | date "2006-01-02 15:04:05" }} (한국 시간)
+          {{ if eq .Status "resolved" }}해제 시각  {{ .EndsAt | tz "Asia/Seoul" | date "2006-01-02 15:04:05" }} (한국 시간){{ end }}
+          {{ end }}
+          알림 처리 현황  https://cog-monitor.duckdns.org/d/erp-outbox
+          개발 서버 개요  https://cog-monitor.duckdns.org/d/erp-dev

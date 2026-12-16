@@ -12,6 +12,15 @@
     "from": "now-1h",
     "to": "now"
   },
+  "links": [
+    {
+      "type": "link",
+      "title": "알림 Outbox와 경보",
+      "url": "/d/erp-outbox",
+      "keepTime": true,
+      "targetBlank": false
+    }
+  ],
   "panels": [
     {
       "id": 1,
