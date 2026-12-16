@@ -1,0 +1,10 @@
+[Unit]
+Description=Update local ERP database pool monitoring
+
+[Timer]
+OnBootSec=45s
+OnUnitActiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

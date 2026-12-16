@@ -1,0 +1,20 @@
+[Unit]
+Description=Sample ERP PostgreSQL session counts for node_exporter
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/erp
+Environment=PATH=/usr/local/bin:/usr/bin:/bin AWS_PAGER= AWS_MAX_ATTEMPTS=2
+ExecStart=/usr/bin/python3 -IB /opt/erp/monitoring/db-sessions.py
+TimeoutStartSec=90
+UMask=0022
+MemoryMax=256M
+CPUQuota=40%
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/erp-metrics
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
