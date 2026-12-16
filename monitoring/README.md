@@ -59,6 +59,24 @@ Prometheus가 [경보](alerts.yml)를 판정하면 [Alertmanager](alertmanager.y
 
 첫 경보는 15초 대기 후 전송한다. 같은 그룹의 변경은 1분 간격으로 전달하고, 계속되는 경보는 4시간마다 반복한다. 장애와 해제 메일에는 한국 시간과 확인할 화면이 표시된다. 수집이 끊기거나 연결 이력이 24시간을 넘겨도 경보가 해제될 수 있으므로 **조회 성공**과 실제 건수를 함께 확인한다.
 
+## 서버 지표와 장애 대응
+
+[운영 절차](https://github.com/Hyundai-Autoever-4th-ERP/infra/wiki/dev-operations)에서 디스크 확보, DB 복원과 경보 기준을 확인한다. [로그 수집](LOGS.md)은 허용한 필드만 저장한다. API 지연은 Gateway가 응답 헤더를 보낼 때까지의 시간이다. 최근 5분의 지연 구간별 요청 수로 p95와 p99를 추정한다. 표본이 적거나 10초를 넘긴 요청이 많을 때는 로그를 함께 확인한다.
+
+- 관리자 환경에서 AWS 서울 리전 계정과 두 호스트를 확인하고 `python3 monitoring/cloud-access.py`, `python3 monitoring/aws-alarms.py`로 권한과 경보를 미리 본다. 같은 명령에 각각 `--apply`를 붙이면 반영한다. CloudWatch는 EC2와 RDS를 외부에서 감시하고 EventBridge가 기존 SNS 주제로 장애와 해제 소식을 전달한다. 예약 종료에 따른 지표 누락은 장애로 처리하지 않는다.
+- Jenkins EC2의 `/opt/erp/monitoring`에 `jenkins-metrics.py`를 복사한다. `jenkins-metrics.service`와 `jenkins-metrics.timer`를 `/etc/systemd/system`에 설치하고 `systemctl daemon-reload && systemctl enable --now jenkins-metrics.timer`를 실행한다. 1분마다 최근 완료된 빌드의 결과와 소요 시간, 서버 자원 수치만 Parameter Store의 `/erp/monitoring/jenkins`에 기록한다.
+- 개발 EC2의 `/etc/erp-jenkins-instance`에는 Jenkins 인스턴스 ID 한 줄을 넣는다. 아래 설치 절차에서 `cloud-metrics.timer`와 로그 수집기를 함께 시작한다. Node Exporter는 루트 디스크와 같은 파일시스템의 전용 폴더를 읽고 cAdvisor는 시스템의 cgroup을 읽는다. 두 컨테이너에는 Docker 소켓을 연결하지 않는다.
+- `deploy/erp-dev-image-cleanup.{service,timer}`를 개발 EC2의 `/etc/systemd/system`에 설치한다. `/opt/erp`에서 `. ./registry.env && python3 list-old-images.py "$DEV_ECR_REGISTRY"`로 대상을 검토하고 `systemctl daemon-reload && systemctl enable --now erp-dev-image-cleanup.timer`를 실행한다.
+- 자동 백업 최초 전환 후에는 DB가 사용 가능한 상태이고 부팅 후 1시간이 지난 경우에만 백업 상태를 검사한다. 완료한 자동 스냅샷이 30시간 넘게 없거나 최신 복구 가능 시각이 한 시간 이상 지연되면 경보를 보낸다. 개발 EC2가 정지한 동안에는 백업 상태 지표도 갱신되지 않는다.
+
+## 배포 후 사용자 검증
+
+개발 EC2의 `/opt/erp/smoke-headers`에서 계정 파일을 읽는다. 파일은 root만 읽을 수 있게 하고 Git이나 배포 로그에 넣지 않는다.
+
+- 기존 `auth-login.json`이 비밀번호 변경 대상이면 내 정보 조회에서 정확히 `403 PASSWORD_CHANGE_REQUIRED`가 돌아오는지 확인한다. 이때 정상 계정 조회는 `SKIPPED`로 기록한다.
+- `auth-profile-login.json`을 등록하면 이 계정으로 로그인한 뒤 내 정보가 같은 사번이고 활성 상태인지 확인한다. 등록 후에는 403도 배포 실패로 처리한다.
+- `auth-admin-login.json`은 관리자 사용자 목록 조회에만 쓴다. 파일이 없으면 목록 검사는 `SKIPPED`다. 등록 후에는 권한과 목록 응답까지 검사한다.
+
 ## 운영자용 내부 접속
 
 개발 EC2의 [Nginx](nginx-grafana.conf)는 모니터링 도메인의 HTTPS 요청을 Grafana(`127.0.0.1:13000`)로 전달한다. Grafana는 [서버 내부 데이터 소스](provisioning/datasources/prometheus.yaml)를 통해 Prometheus를 조회한다.
@@ -77,7 +95,7 @@ aws ssm start-session --target "$ERP_DEV_INSTANCE_ID" \
 
 1. 해당 버전의 `compose.dev.yaml`과 `monitoring/`을 개발 EC2의 `/opt/erp`에 반영한다. Jenkins에서 같은 커밋의 Gateway를 배포한다.
 2. 위의 SNS 주제와 권한, `/opt/erp/.env`의 구매·재고·알림 DB 주소와 비밀번호를 확인한다. [준비 스크립트](prepare-alerting.sh)는 인스턴스 역할로 계정 번호를 조회하고 RDS 인증서 묶음을 준비한다. 슬롯 전환이 끝난 뒤 서버에서 관리자 권한으로 아래 명령을 실행한다. 모니터링 컨테이너만 재생성하고 기존 데이터 볼륨을 유지한다.
-3. 두 화면의 패널 20개, 경보 규칙, Alertmanager, Redis 조회와 6개 서비스가 통과했는지 확인한다. 발신 테이블 연결 여부와 인앱 실패 건수는 별도로 출력한다. 새 서버라면 다음 절의 HTTPS 설정도 진행한다.
+3. 대시보드 8개와 패널 52개, 경보 규칙, Alertmanager, Redis 조회와 6개 서비스가 통과했는지 확인한다. 발신 테이블 연결 여부와 인앱 실패 건수는 별도로 출력한다. 새 서버라면 다음 절의 HTTPS 설정도 진행한다.
 
 ```sh
 cd /opt/erp/monitoring
@@ -101,7 +119,7 @@ cd /opt/erp/monitoring
 
 ## 용량과 한계
 
-다섯 컨테이너의 메모리 제한 합계는 784 MiB, CPU 제한 합계는 0.9코어다. Prometheus 보존 기간은 최대 48시간이며 블록 용량은 180 MB를 목표로 한다. 쓰기 로그(WAL), 현재 수집 중인 데이터, 이미지와 Grafana 저장 공간도 고려한다. `df -h /`와 `docker stats --no-stream`으로 실제 여유를 확인한다.
+기본 모니터링 컨테이너 7개와 로그 수집 컨테이너 2개의 메모리 제한 합계는 1,644 MiB다. Prometheus 보존 기간은 최대 48시간이며 블록 용량은 450 MB를 목표로 한다. 쓰기 로그(WAL), 현재 수집 중인 데이터, 이미지와 Grafana 저장 공간도 고려한다. `df -h /`와 `docker stats --no-stream`으로 실제 여유를 확인한다.
 
 서비스와 같은 개발 EC2에 있으므로 인스턴스가 멈추면 이 대시보드도 함께 멈춘다. 인스턴스 중단 감지는 외부 상태 점검이 필요하다.
 

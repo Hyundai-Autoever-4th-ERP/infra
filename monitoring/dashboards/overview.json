@@ -15,7 +15,49 @@
   "links": [
     {
       "type": "link",
-      "title": "알림 Outbox와 경보",
+      "title": "서버",
+      "url": "/d/erp-infra",
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "컨테이너",
+      "url": "/d/erp-containers",
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "API 성능",
+      "url": "/d/erp-api",
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "데이터베이스",
+      "url": "/d/erp-db",
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "로그",
+      "url": "/d/erp-logs",
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "빌드와 배포",
+      "url": "/d/erp-cicd",
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "알림 Outbox",
       "url": "/d/erp-outbox",
       "keepTime": true,
       "targetBlank": false
@@ -517,5 +559,24 @@
         }
       }
     }
-  ]
+  ],
+  "annotations": {
+    "list": [
+      {
+        "name": "배포 확정",
+        "enable": true,
+        "hide": false,
+        "iconColor": "#36B37E",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "erp-prom"
+        },
+        "expr": "erp_deploy_timestamp_seconds > time() - 60",
+        "step": "60s",
+        "titleFormat": "{{service}} 배포",
+        "textFormat": "{{slot}} 슬롯 전환 완료",
+        "tagKeys": "service,slot"
+      }
+    ]
+  }
 }

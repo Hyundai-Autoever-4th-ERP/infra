@@ -1,0 +1,21 @@
+[Unit]
+Description=Publish Jenkins build and host measurements to ERP Parameter Store
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PATH=/usr/local/bin:/usr/bin:/bin AWS_PAGER=
+ExecStart=/usr/bin/python3 -I -B /opt/erp/monitoring/jenkins-metrics.py
+TimeoutStartSec=50s
+MemoryMax=256M
+CPUQuota=50%
+LimitCORE=0
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=read-only
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

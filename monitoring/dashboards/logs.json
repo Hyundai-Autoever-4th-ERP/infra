@@ -1,0 +1,280 @@
+{
+  "uid": "erp-logs",
+  "title": "현대파츠 ERP · 요청 추적과 서비스 로그",
+  "tags": [
+    "erp",
+    "logs"
+  ],
+  "schemaVersion": 41,
+  "version": 1,
+  "timezone": "Asia/Seoul",
+  "refresh": "30s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "links": [
+    {
+      "type": "link",
+      "title": "개요",
+      "url": "/d/erp-dev",
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "서버",
+      "url": "/d/erp-infra",
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "컨테이너",
+      "url": "/d/erp-containers",
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "API 성능",
+      "url": "/d/erp-api",
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "데이터베이스",
+      "url": "/d/erp-db",
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "빌드와 배포",
+      "url": "/d/erp-cicd",
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "알림 Outbox",
+      "url": "/d/erp-outbox",
+      "keepTime": true,
+      "targetBlank": false
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "requestId",
+        "label": "요청 ID",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        }
+      },
+      {
+        "name": "service",
+        "label": "서비스",
+        "type": "custom",
+        "query": "gateway,auth,item,inventory,procurement,sales,notification",
+        "includeAll": true,
+        "allValue": ".+",
+        "multi": true,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "최근 2분 수집 횟수",
+      "type": "stat",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "description": "수집기는 약 15초마다 동작합니다. 수집 기록이 없으면 아래 결과가 비어 있어도 장애가 없다고 판단할 수 없습니다.",
+      "datasource": {
+        "type": "loki",
+        "uid": "erp-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "erp-loki"
+          },
+          "expr": "sum(count_over_time({job=\"erp\",kind=\"scan\"}[2m]))",
+          "editorMode": "code",
+          "queryType": "instant"
+        }
+      ],
+      "options": {},
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "수집 기록 없음",
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "title": "요청 하나를 추적하려면",
+      "type": "text",
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 18,
+        "h": 4
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "응답 헤더의 **X-Request-Id** 32자리를 요청 ID에 붙여 넣고 Enter를 누르세요. 아래 첫 표에 Gateway가 선택한 경로, 응답 코드와 처리 시간(ms)이 표시됩니다.\n\n**서비스**를 선택하면 두 번째 표에서 같은 시각의 경고와 예외를 찾을 수 있습니다. 시간만으로 같은 요청이라고 단정할 수는 없습니다. 수집 누락은 맨 아래에서 확인하세요."
+      }
+    },
+    {
+      "id": 3,
+      "title": "Gateway 요청과 응답",
+      "type": "logs",
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 24,
+        "h": 9
+      },
+      "description": "요청 ID를 비우면 전체 요청을 최근 순으로 최대 300개까지 표시합니다. 경로명은 Gateway 라우트 ID입니다. 처리 시간은 응답 헤더 전송 직전까지 측정합니다.",
+      "datasource": {
+        "type": "loki",
+        "uid": "erp-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "erp-loki"
+          },
+          "expr": "{job=\"erp\",kind=\"request\"} |= \"${requestId}\" | json | line_format \"{{.status}} · {{.method}} {{.route}} · {{.durationMs}} ms · {{.slot}} · {{.requestId}}\"",
+          "editorMode": "code",
+          "queryType": "range",
+          "maxLines": 300
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "sortOrder": "Descending",
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true
+      }
+    },
+    {
+      "id": 4,
+      "title": "서비스 경고와 예외",
+      "type": "logs",
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 24,
+        "h": 9
+      },
+      "description": "경고·오류 행과 허용 목록의 예외 이름만 기록합니다. 한 장애에서 여러 줄이 남을 수 있습니다. 요청 ID 필터는 위 Gateway 표에만 적용됩니다.",
+      "datasource": {
+        "type": "loki",
+        "uid": "erp-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "erp-loki"
+          },
+          "expr": "{job=\"erp\",kind=~\"message|exception\",service=~\"${service:regex}\"} | json | line_format \"{{.service}} ({{.slot}}) · {{.level}} {{.errorType}}\"",
+          "editorMode": "code",
+          "queryType": "range",
+          "maxLines": 300
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "sortOrder": "Descending",
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true
+      }
+    },
+    {
+      "id": 5,
+      "title": "수집 누락 가능성이 있는 구간",
+      "type": "logs",
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 24,
+        "h": 6
+      },
+      "description": "컨테이너를 못 찾았거나 조회에 실패했거나 한 번에 읽거나 저장하는 양이 한도에 도달하면 표시합니다. 정상일 때는 비어 있습니다.",
+      "datasource": {
+        "type": "loki",
+        "uid": "erp-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "erp-loki"
+          },
+          "expr": "{job=\"erp\",kind=\"scan\",level=\"WARN\"} | json | line_format \"컨테이너 {{.containers}}개 · 조회 실패 {{.errors}}개 · 행 수 상한 도달 {{.saturated}}개 · 수집량 제한으로 제외 {{.omitted}}건\"",
+          "editorMode": "code",
+          "queryType": "range",
+          "maxLines": 300
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "sortOrder": "Descending",
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true
+      }
+    }
+  ],
+  "annotations": {
+    "list": [
+      {
+        "name": "배포 확정",
+        "enable": true,
+        "hide": false,
+        "iconColor": "#36B37E",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "erp-prom"
+        },
+        "expr": "erp_deploy_timestamp_seconds > time() - 60",
+        "step": "60s",
+        "titleFormat": "{{service}} 배포",
+        "textFormat": "{{slot}} 슬롯 전환 완료",
+        "tagKeys": "service,slot"
+      }
+    ]
+  }
+}

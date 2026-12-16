@@ -12,6 +12,8 @@ fi
 chown 472:472 "$GRAFANA_PASSWORD_FILE"
 chmod 400 "$GRAFANA_PASSWORD_FILE"
 ./prepare-alerting.sh
+./cloud-install.sh
+./alloy-install.sh
 docker compose --env-file /opt/erp/.env config -q
 docker compose --env-file /opt/erp/.env pull --policy missing
 target=/etc/nginx/conf.d/erp-metrics.conf

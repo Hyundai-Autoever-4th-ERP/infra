@@ -93,6 +93,12 @@ Gateway는 보호 경로에서 JWT를 검증한 뒤 사번으로 차단 키가 �
 2. **Redis 차단 키 조회**와 **공개 도메인 · 서비스 상태**에서 문제가 있는 구간을 찾습니다.
 3. Gateway를 거친 `/api/` 요청이 실패하면 응답 헤더의 `X-Request-Id`로 Gateway 로그를 검색합니다.
 
+| 확인할 질문 | 대시보드 |
+| --- | --- |
+| 배포 이후 느려진 요청은 무엇인가요? | [API의 p95·p99](https://cog-monitor.duckdns.org/d/erp-api) · [Jenkins 빌드와 배포 시각](https://cog-monitor.duckdns.org/d/erp-cicd) |
+| 서버 공간과 메모리가 충분한가요? | [EC2 자원](https://cog-monitor.duckdns.org/d/erp-infra) · [컨테이너별 사용량](https://cog-monitor.duckdns.org/d/erp-containers) |
+| DB가 느렸는지, 어떤 요청이 실패했는지 어떻게 찾나요? | [RDS 상태](https://cog-monitor.duckdns.org/d/erp-db) · [요청 ID로 로그 찾기](https://cog-monitor.duckdns.org/d/erp-logs) |
+
 알림이 늦으면 [Outbox와 인앱 전달 현황](https://cog-monitor.duckdns.org/d/erp-outbox)에서 구매·재고의 발신 단계와 알림 서비스의 전달 단계를 확인합니다. **미연결**은 발신 기록을 아직 읽을 수 없다는 뜻입니다. 이 상태에서는 대기 건수를 알 수 없습니다.
 
 경보가 발생하거나 해제되면 구독한 주소로 한국어 메일이 갑니다. Prometheus와 수집용 포트는 개발 EC2 내부에서만 접근할 수 있습니다. [계정 권한, 경보 기준과 운영자 점검 절차](monitoring/README.md)를 참고하세요.

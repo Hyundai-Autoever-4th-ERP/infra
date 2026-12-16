@@ -1,0 +1,10 @@
+[Unit]
+Description=Remove unused ERP development images older than seven days
+After=docker.service
+ConditionPathExists=/opt/erp/registry.env
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/erp
+ExecStart=/bin/sh -ec '. ./registry.env; exec /usr/bin/python3 ./list-old-images.py "$${DEV_ECR_REGISTRY:?}" --apply'
+TimeoutStartSec=3min

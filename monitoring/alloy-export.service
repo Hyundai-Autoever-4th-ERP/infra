@@ -1,0 +1,22 @@
+[Unit]
+Description=Export allowlisted ERP diagnostics for Grafana Alloy
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -B /usr/local/libexec/erp-alloy-export.py
+TimeoutStartSec=35s
+MemoryMax=80M
+CPUQuota=25%
+LimitCORE=0
+UMask=0027
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateTmp=true
+PrivateDevices=true
+PrivateNetwork=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/erp-logs/feed
+RestrictAddressFamilies=AF_UNIX

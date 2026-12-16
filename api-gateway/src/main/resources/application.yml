@@ -155,6 +155,11 @@ spring:
 # #52 추가: Redis 장애는 요청 단계에서 503으로 처리하므로 헬스체크에서는 뺀다
 # (CI check-gateway.sh는 Redis 없이 게이트웨이를 띄워 health UP을 확인한다)
 management:
+  metrics:
+    distribution:
+      slo:
+        # 경로와 응답 코드별로 합산할 수 있도록 Gateway 응답 시간에만 구간을 둔다.
+        erp.gateway.response: 5ms,10ms,25ms,50ms,100ms,250ms,500ms,1s,2500ms,5s,10s
   health:
     redis:
       enabled: false

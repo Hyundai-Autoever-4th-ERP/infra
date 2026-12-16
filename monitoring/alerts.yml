@@ -74,3 +74,34 @@ groups:
         for: 1m
         annotations:
           summary: "인앱 알림 전달 실패. 알림 서비스의 전달 처리 로그 확인"
+  - name: infrastructure
+    rules:
+      - record: erp_container_cpu_cores
+        expr: sum by (name) (rate(container_cpu_usage_seconds_total[5m]) * on(id) group_left(name) erp_container_info)
+      - record: erp_container_memory_working_set_bytes
+        expr: sum by (name) (container_memory_working_set_bytes * on(id) group_left(name) erp_container_info)
+      - record: erp_disk_used_percent
+        expr: |
+          label_replace(100 * (1 - node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}), "host", "erp-dev", "job", ".*")
+          or label_replace(erp_jenkins_disk_used_percent, "host", "erp-jenkins", "job", ".*")
+      - alert: DiskSpaceWarning
+        expr: erp_disk_used_percent >= 80 and erp_disk_used_percent < 90
+        for: 2m
+        annotations:
+          summary: "{{ $labels.host }} 디스크 80% 이상 사용. 자동 정리 기록과 남은 용량 확인"
+      - alert: DiskSpaceCritical
+        expr: erp_disk_used_percent >= 90
+        for: 2m
+        annotations:
+          summary: "{{ $labels.host }} 디스크 90% 이상 사용. 배포를 멈추고 여유 공간 확보"
+      - alert: InfrastructureMetricsMissing
+        expr: |
+          up{job=~"node|cadvisor"} == 0 or node_textfile_scrape_error > 0
+          or absent(node_filesystem_size_bytes{mountpoint="/"})
+          or absent(erp_container_memory_working_set_bytes)
+          or absent(erp_collector_timestamp_seconds)
+          or (time() - erp_collector_timestamp_seconds > 240)
+          or erp_collector_ok{source!="pull_jenkins"} == 0
+        for: 5m
+        annotations:
+          summary: "인프라 지표 누락. 수집기와 cloud-metrics.service 확인"

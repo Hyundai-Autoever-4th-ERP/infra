@@ -4,7 +4,7 @@ cd "$(dirname "$0")/../monitoring"
 export GRAFANA_PASSWORD_FILE=/dev/null
 export INVENTORY_DB_URL=test PROCUREMENT_DB_URL=test NOTIFICATION_DB_URL=test
 export INVENTORY_DB_PASSWORD=test PROCUREMENT_DB_PASSWORD=test NOTIFICATION_DB_PASSWORD=test
-for script in activate.sh collect-outbox.sh prepare-alerting.sh verify.sh; do sh -n "$script"; done
+for script in activate.sh cloud-install.sh collect-outbox.sh prepare-alerting.sh verify.sh; do sh -n "$script"; done
 docker compose config --quiet
 prom=$(docker compose config --images | grep '^prom/prometheus:')
 probe=$(docker compose config --images | grep '^prom/blackbox-exporter:')
@@ -21,6 +21,7 @@ am=$(docker compose config --images | grep '^prom/alertmanager:')
 sed 's/__ERP_SNS_TOPIC_ARN__/arn:aws:sns:ap-northeast-2:123456789012:erp-dev-monitoring-alerts/' alertmanager.yml | \
     docker run --rm -i --entrypoint /bin/amtool "$am" check-config /dev/stdin
 sh ../ci/test-outbox.sh
+sh ../ci/test-logs.sh
 
 # Validate the virtual host with a disposable certificate, without contacting the CA.
 sh -n setup-https.sh

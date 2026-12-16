@@ -163,7 +163,7 @@ def probe(service, slot, public, allow_empty_sales=False):
         path = "/swagger-ui/index.html" if service == "api-gateway" else f"/docs/{domain}"
         base = smoke_env.get("ERP_SMOKE_BASE") or "https://cog-erp.duckdns.org"
         wait_for_public_slot(base.rstrip("/") + path, header, slot)
-        run(check, service, env=smoke_env)
+        run(check, service, env={**smoke_env, "ERP_SMOKE_EXPECTED_SLOT": slot})
         if service == "erp-item":
             router = container(ROUTER)
             sales = slot_name("erp-sales", active("erp-sales"))
@@ -214,6 +214,13 @@ def finish(tx, commit):
         run("docker", "tag", ref, f"erp-rollback/{svc}:accepted")
     run(*COMPOSE, "stop", slot_name(svc, idle))
     JOURNAL.unlink()
+    if commit and Path("/var/lib/erp-metrics").is_dir():
+        # The release is already accepted. A monitoring failure must never roll back a healthy slot.
+        try:
+            write(Path("/var/lib/erp-metrics") / f"deploy-{svc}.prom",
+                  f'erp_deploy_timestamp_seconds{{service="{svc}",slot="{live}"}} {int(time.time())}\n')
+        except OSError:
+            print("Could not record deployment timestamp", file=sys.stderr)
 
 
 def check_capacity(service):
