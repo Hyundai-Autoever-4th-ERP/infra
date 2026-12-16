@@ -28,7 +28,9 @@ flowchart TD
     auth & item & inv & proc & sales & notif --> db[("RDS PostgreSQL · 서비스별 DB 6개")]
 ```
 
-로그인 요청은 Gateway와 내부 Nginx를 거쳐 Auth로 갑니다. 로그인 후 부품 목록(`GET /api/v1/items`)을 열면 Gateway가 토큰을 검증하고 Item이 조회 권한을 확인한 뒤 부품 DB에서 목록을 읽습니다.
+로그인 요청은 Gateway와 내부 Nginx를 거쳐 Auth로 갑니다. 로그인 후 부품 목록(`GET /api/items`)을 열면 Gateway가 토큰을 검증하고 Item이 조회 권한을 확인한 뒤 부품 DB에서 목록을 읽습니다.
+
+통합 Swagger에서 부품은 `/api/items`, 알림은 `/api/notifications`로 호출합니다. Gateway는 서비스로 전달할 때만 `/api/v1/items`, `/api/v1/notifications`로 변환합니다. 기존 클라이언트도 이전 주소를 계속 사용할 수 있습니다. 내부 알림 발송 경로는 Gateway에 공개하지 않습니다.
 
 ### 서비스 간 내부 호출
 

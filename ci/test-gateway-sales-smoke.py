@@ -14,6 +14,7 @@ ROUTES = {
     "item": "/api/v1/items", "inventory": "/api/inventory/warehouses",
     "sales": "/api/v1/sales-orders", "notification": "/api/v1/notifications",
 }
+PUBLIC_ROUTES = {"item": "/api/items", "notification": "/api/notifications"}
 
 
 def page(content=None):
@@ -35,10 +36,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/v3/api-docs" or self.path.startswith("/docs/"):
-            domain = "auth" if self.path == "/v3/api-docs" else self.path.split("/")[-1]
-            paths = {ROUTES[domain]: {"post" if domain == "auth" else "get": {}}}
-            if domain == "sales":
-                paths = self.server.sales_paths
+            domain = self.server.candidate if self.path == "/v3/api-docs" else self.path.split("/")[-1]
+            default = {ROUTES[domain]: {"post" if domain == "auth" else "get": {}}}
+            paths = self.server.paths.get(domain, default)
             self.reply(json.dumps({"openapi": "3.0.0", "paths": paths}))
         elif self.path == "/swagger-ui/index.html":
             self.reply("swagger-ui-bundle")
@@ -67,6 +67,7 @@ class SalesSmoke(unittest.TestCase):
     def setUp(self):
         server = self.server = HTTPServer(("127.0.0.1", 0), Handler)
         server.calls = []
+        server.paths = {}
         server.status = {}
         server.auth = {}
         server.headers = {}
@@ -92,7 +93,7 @@ class SalesSmoke(unittest.TestCase):
         self.admin.write_text('{"employeeNumber":"test-admin"}')
 
     def check(self, domain, paths=None, allow_empty=False, slot=""):
-        self.server.sales_paths = paths
+        self.server.paths["sales"] = paths
         env = dict(os.environ, ERP_SMOKE_BASE="http://127.0.0.1:%d" % self.server.server_port,
                    ERP_SMOKE_EXPECTED_SLOT=slot, ERP_EXPECT_EMPTY_SALES=str(allow_empty).lower())
         return subprocess.run(["sh", str(self.script), domain], env=env, capture_output=True, text=True)
@@ -132,7 +133,8 @@ class SalesSmoke(unittest.TestCase):
         self.assertEqual(self.server.auth[ADMIN_PATH], "Bearer secret-test-admin")
         self.assertNotIn("secret-", result.stdout + result.stderr)
 
-    def test_auth_candidate_uses_direct_router_for_both_accounts(self):
+    def check_candidate(self, domain):
+        self.server.candidate = domain
         root = self.script.parent
         docker = root / "docker"
         docker.write_text("""#!/bin/sh
@@ -145,16 +147,67 @@ shift
 exec "$@"
 """)
         docker.chmod(0o755)
-        self.admin.write_text('{"employeeNumber":"test-admin"}')
+        address = "127.0.0.1:%d" % self.server.server_port
         env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
-                   ERP_SMOKE_BASE="http://127.0.0.1:1", ERP_SMOKE_EXPECTED_SLOT="")
-        result = subprocess.run(
-            ["sh", str(self.script), "erp-auth", "candidate", "127.0.0.1:%d" % self.server.server_port, "router"],
+                   ERP_SMOKE_BASE="http://127.0.0.1:1" if domain == "auth" else "http://" + address,
+                   ERP_SMOKE_EXPECTED_SLOT="")
+        return subprocess.run(
+            ["sh", str(self.script), "erp-" + domain, "candidate", address, "router"],
             env=env, capture_output=True, text=True,
         )
+
+    def test_auth_candidate_uses_direct_router_for_both_accounts(self):
+        result = self.check_candidate("auth")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.server.calls, ["/api/users/me", ADMIN_PATH])
         self.assertEqual(self.server.auth[ADMIN_PATH], "Bearer secret-test-admin")
+
+    def test_gateway_prefers_documented_public_routes(self):
+        for domain, public in PUBLIC_ROUTES.items():
+            self.server.paths[domain] = {ROUTES[domain]: {"get": {}}, public: {"get": {}}}
+        result = self.check("api-gateway", {ROUTES["sales"]: {"get": {}}})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for domain, public in PUBLIC_ROUTES.items():
+            self.assertEqual(self.server.auth[public + "?size=1"], "Bearer secret-tester")
+            self.assertNotIn(ROUTES[domain] + "?size=1", self.server.calls)
+
+    def test_failed_public_request_cannot_fall_back_to_legacy(self):
+        for domain, public in PUBLIC_ROUTES.items():
+            with self.subTest(domain=domain):
+                self.server.calls.clear()
+                self.server.paths[domain] = {ROUTES[domain]: {"get": {}}, public: {"get": {}}}
+                self.server.status[public + "?size=1"] = 404
+                result = self.check("erp-" + domain)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.server.calls, [public + "?size=1"])
+
+    def test_public_probe_uses_only_documented_get_routes(self):
+        for domain, public in PUBLIC_ROUTES.items():
+            legacy = ROUTES[domain]
+            for paths, expected in [
+                ({public: {"get": {}}}, public),
+                ({legacy: {"get": {}}}, legacy),
+                ({public: {"post": {}}, legacy: {"get": {}}}, legacy),
+                ({public: {"post": {}}, legacy: {"get": None}}, None),
+                ({"/api/other": {"get": {}}}, None),
+            ]:
+                with self.subTest(domain=domain, paths=paths):
+                    self.server.calls.clear()
+                    self.server.paths[domain] = paths
+                    result = self.check("erp-" + domain)
+                    self.assertEqual(result.returncode == 0, expected is not None, result.stderr)
+                    self.assertEqual(self.server.calls, [expected + "?size=1"] if expected else [])
+
+    def test_direct_domain_probe_requires_versioned_get(self):
+        for domain, public in PUBLIC_ROUTES.items():
+            with self.subTest(domain=domain):
+                self.server.calls.clear()
+                self.server.paths[domain] = {public: {"get": {}}}
+                self.assertNotEqual(self.check_candidate(domain).returncode, 0)
+                self.server.paths[domain][ROUTES[domain]] = {"get": {}}
+                result = self.check_candidate(domain)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.server.calls, [ROUTES[domain] + "?size=1"])
 
     def test_auth_mismatched_or_inactive_profile_fails(self):
         for invalid in (dict(USER, employeeNumber="other-user"), dict(USER, userStatus="SUSPENDED")):
@@ -211,6 +264,7 @@ exec "$@"
         docker = root / "docker"
         docker.write_text(
             "#!/bin/sh\n"
+            "printf '%s\\n' \"$@\" | grep -Fxq 'http://item-blue:8082/api/v1/items?size=1' || exit 1\n"
             "cat > /dev/null\n"
             "printf '%s\\n%s' \"$BODY\" \"$STATUS\"\n"
         )

@@ -177,27 +177,29 @@ check_auth() {
 check_domain() {
     name=$1
     method=get
-    route=
+    public_route=
     query='?size=1'
     case "$name" in
         procurement) route=/api/v1/vendors ;;
-        item) route=/api/v1/items ;;
-        notification) route=/api/v1/notifications ;;
+        item) route=/api/v1/items; public_route=/api/items ;;
+        notification) route=/api/v1/notifications; public_route=/api/notifications ;;
         auth) route=/api/auth/login; method=post ;;
         inventory) route=/api/inventory/warehouses; query= ;;
         sales) route=/api/v1/sales-orders; query='?size=10' ;;
         *) echo "Unknown domain: $name" >&2; return 1 ;;
     esac
     if [ -n "$candidate" ]; then
+        # Direct domain probes bypass the Gateway's public path mapping.
+        public_route=
         docker exec "$router" curl -fsS --max-time 10 "$candidate/v3/api-docs" > "$tmp" || return 1
     else
         curl -fsS --max-time 10 "$base/docs/$name" > "$tmp" || return 1
     fi
-    result=$(python3 - "$tmp" "$name" "$route" "$method" <<'PY'
+    route=$(python3 - "$tmp" "$name" "$method" "$public_route" "$route" <<'PY'
 import json
 import sys
 
-filename, domain, route, method = sys.argv[1:]
+filename, domain, method, *routes = sys.argv[1:]
 with open(filename) as source:
     spec = json.load(source)
 paths = spec.get("paths")
@@ -205,13 +207,18 @@ if not spec.get("openapi") or not isinstance(paths, dict):
     sys.exit(f"{domain}: invalid OpenAPI document")
 if not paths:
     print("empty")
-elif not route or method not in paths.get(route, {}):
-    sys.exit(f"{domain}: configure a documented smoke request before deployment")
+    sys.exit(0)
+# Prefer the public route, but allow the previous Gateway during rollback.
+for route in routes:
+    operations = paths.get(route)
+    if route and isinstance(operations, dict) and isinstance(operations.get(method), dict):
+        print(route)
+        break
 else:
-    print("ready")
+    sys.exit(f"{domain}: configure a documented smoke request before deployment")
 PY
 ) || return 1
-    if [ "$result" = empty ]; then
+    if [ "$route" = empty ]; then
         if [ "$domain" = sales ] && [ "${ERP_EXPECT_EMPTY_SALES:-false}" = true ]; then
             echo "$name: empty OpenAPI document; business API unverified"
             return 0
