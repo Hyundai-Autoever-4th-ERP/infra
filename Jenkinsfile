@@ -28,6 +28,7 @@ pipeline {
                 sh 'docker compose config --quiet'
                 sh '''
                     sh ci/check-monitoring.sh
+                    sh ci/test-pools.sh
                     sh ci/test-domain-recovery.sh
                     sh ci/test-ssm-deployment-history.sh
                     tar -cf - ci deploy monitoring | docker run --rm -i -w /workspace python:3.13-alpine sh -ec '
@@ -38,6 +39,7 @@ pipeline {
                         python -B ci/test-jenkins-metrics.py
                         python -B ci/test-aws-alarms.py
                         python -B ci/test-cloud-metrics.py
+                        python -B ci/test-db-sessions.py
                         python -B ci/test-gateway-sales-smoke.py
                         python -B ci/test-blue-green.py RecoveryTest
                     '

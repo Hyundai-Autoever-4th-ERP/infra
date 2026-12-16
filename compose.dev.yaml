@@ -5,6 +5,12 @@ x-dev-logging: &dev-logging
     max-size: "10m"
     max-file: "3"
 
+# Six steady pools plus one blue-green candidate share the same RDS (79 connections).
+x-dev-pool: &dev-pool
+  SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: "2"
+  SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "6"
+  SPRING_DATASOURCE_HIKARI_IDLE_TIMEOUT: "120000"
+
 services:
   gateway:
     image: ${GATEWAY_IMAGE:?Set GATEWAY_IMAGE}
@@ -62,6 +68,7 @@ services:
     ports:
       - "127.0.0.1:8081:8081"
     environment:
+      <<: *dev-pool
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: "6379"
       SPRING_DATA_REDIS_PASSWORD: ${AUTH_REDIS_PASSWORD:?Set AUTH_REDIS_PASSWORD}
@@ -76,6 +83,7 @@ services:
     ports:
       - "127.0.0.1:8082:8082"
     environment:
+      <<: *dev-pool
       SPRING_DATASOURCE_URL: ${ITEM_DB_URL:?Set ITEM_DB_URL}
       SPRING_DATASOURCE_USERNAME: item_app
       SPRING_DATASOURCE_PASSWORD: ${ITEM_DB_PASSWORD:?Set ITEM_DB_PASSWORD}
@@ -86,6 +94,7 @@ services:
     ports:
       - "127.0.0.1:8083:8083"
     environment:
+      <<: *dev-pool
       SPRING_DATASOURCE_URL: ${INVENTORY_DB_URL:?Set INVENTORY_DB_URL}
       SPRING_DATASOURCE_USERNAME: inventory_app
       SPRING_DATASOURCE_PASSWORD: ${INVENTORY_DB_PASSWORD:?Set INVENTORY_DB_PASSWORD}
@@ -96,6 +105,7 @@ services:
     ports:
       - "127.0.0.1:8084:8084"
     environment:
+      <<: *dev-pool
       SPRING_SQL_INIT_MODE: "never"
       SPRING_DATASOURCE_URL: ${PROCUREMENT_DB_URL:?Set PROCUREMENT_DB_URL}
       SPRING_DATASOURCE_USERNAME: procurement_app
@@ -107,6 +117,7 @@ services:
     ports:
       - "127.0.0.1:8085:8085"
     environment:
+      <<: *dev-pool
       SPRING_DATASOURCE_URL: ${SALES_DB_URL:?Set SALES_DB_URL}
       SPRING_DATASOURCE_USERNAME: sales_app
       SPRING_DATASOURCE_PASSWORD: ${SALES_DB_PASSWORD:?Set SALES_DB_PASSWORD}
@@ -117,6 +128,7 @@ services:
     ports:
       - "127.0.0.1:8086:8086"
     environment:
+      <<: *dev-pool
       SPRING_DATASOURCE_URL: ${NOTIFICATION_DB_URL:?Set NOTIFICATION_DB_URL}
       NOTIFICATION_PUBLISHERS: ${NOTIFICATION_PUBLISHERS:-}
       SPRING_DATASOURCE_USERNAME: noti_app
