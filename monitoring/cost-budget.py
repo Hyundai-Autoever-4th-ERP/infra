@@ -92,7 +92,10 @@ def verify(account, subscriber):
     if len(notices) != len(NOTICES):
         raise SystemExit("Unexpected number of budget notifications.")
     for notice in NOTICES:
-        if not any(all(row.get(k) == v for k, v in notice.items()) for row in notices):
+        # AWS sometimes omits the default ThresholdType. The subscriber lookup
+        # below still has to match the explicit PERCENTAGE notification.
+        if not any(all({"ThresholdType": "PERCENTAGE", **row}.get(k) == v
+                       for k, v in notice.items()) for row in notices):
             raise SystemExit("Existing actual-spend thresholds differ.")
         recipients = aws("budgets", "describe-subscribers-for-notification",
                          *args, "--notification", json.dumps(notice))["Subscribers"]

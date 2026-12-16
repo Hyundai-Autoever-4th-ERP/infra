@@ -95,6 +95,20 @@ class BudgetTest(unittest.TestCase):
             self.assertEqual(row["Subscribers"], [{"SubscriptionType": "EMAIL", "Address": EMAIL}])
         self.assertEqual(self.calls.count("describe-subscribers-for-notification"), 4)
 
+    def test_default_percentage_omitted_in_list_requires_explicit_subscriber_lookup(self):
+        self.run_budget(True)
+        self.writes.clear()
+        def omitted(service, command, *args, **kwargs):
+            response = self.aws(service, command, *args, **kwargs)
+            if command == "describe-notifications-for-budget":
+                for row in response["Notifications"]:
+                    row.pop("ThresholdType")
+            return response
+
+        with patch.object(cost, "aws", side_effect=omitted), redirect_stdout(self.output):
+            cost.provision(True)
+        self.assertFalse(self.writes)
+
     def test_foreign_or_drifted_resources_are_not_changed(self):
         self.run_budget(True)
         original = self.existing
@@ -105,6 +119,7 @@ class BudgetTest(unittest.TestCase):
             lambda x: x["Budget"]["CostTypes"].update(IncludeCredit=True),
             lambda x: x["Budget"]["BudgetLimit"].update(Amount="85"),
             lambda x: x["NotificationsWithSubscribers"].pop(),
+            lambda x: x["NotificationsWithSubscribers"][0]["Notification"].update(ThresholdType="ABSOLUTE_VALUE"),
             lambda x: x["NotificationsWithSubscribers"][0]["Notification"].update(Threshold=100),
             lambda x: x["NotificationsWithSubscribers"][1]["Subscribers"].clear(),
             lambda x: self.actions.append({"ActionType": "APPLY_IAM_POLICY"}),
