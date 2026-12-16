@@ -14,7 +14,14 @@ ROUTES = {
     "item": "/api/v1/items", "inventory": "/api/inventory/warehouses",
     "sales": "/api/v1/sales-orders", "notification": "/api/v1/notifications",
 }
-PUBLIC_ROUTES = {"item": "/api/items", "notification": "/api/notifications"}
+PUBLIC_ROUTES = {
+    "item": "/api/items", "notification": "/api/notifications",
+    "procurement": "/api/vendors", "sales": "/api/sales-orders",
+}
+
+
+def list_query(domain):
+    return "?size=10" if domain == "sales" else "?size=1"
 
 
 def page(content=None):
@@ -93,7 +100,8 @@ class SalesSmoke(unittest.TestCase):
         self.admin.write_text('{"employeeNumber":"test-admin"}')
 
     def check(self, domain, paths=None, allow_empty=False, slot=""):
-        self.server.paths["sales"] = paths
+        if paths is not None:
+            self.server.paths["sales"] = paths
         env = dict(os.environ, ERP_SMOKE_BASE="http://127.0.0.1:%d" % self.server.server_port,
                    ERP_SMOKE_EXPECTED_SLOT=slot, ERP_EXPECT_EMPTY_SALES=str(allow_empty).lower())
         return subprocess.run(["sh", str(self.script), domain], env=env, capture_output=True, text=True)
@@ -165,21 +173,21 @@ exec "$@"
     def test_gateway_prefers_documented_public_routes(self):
         for domain, public in PUBLIC_ROUTES.items():
             self.server.paths[domain] = {ROUTES[domain]: {"get": {}}, public: {"get": {}}}
-        result = self.check("api-gateway", {ROUTES["sales"]: {"get": {}}})
+        result = self.check("api-gateway")
         self.assertEqual(result.returncode, 0, result.stderr)
         for domain, public in PUBLIC_ROUTES.items():
-            self.assertEqual(self.server.auth[public + "?size=1"], "Bearer secret-tester")
-            self.assertNotIn(ROUTES[domain] + "?size=1", self.server.calls)
+            self.assertEqual(self.server.auth[public + list_query(domain)], "Bearer secret-tester")
+            self.assertNotIn(ROUTES[domain] + list_query(domain), self.server.calls)
 
     def test_failed_public_request_cannot_fall_back_to_legacy(self):
         for domain, public in PUBLIC_ROUTES.items():
             with self.subTest(domain=domain):
                 self.server.calls.clear()
                 self.server.paths[domain] = {ROUTES[domain]: {"get": {}}, public: {"get": {}}}
-                self.server.status[public + "?size=1"] = 404
+                self.server.status[public + list_query(domain)] = 404
                 result = self.check("erp-" + domain)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(self.server.calls, [public + "?size=1"])
+                self.assertEqual(self.server.calls, [public + list_query(domain)])
 
     def test_public_probe_uses_only_documented_get_routes(self):
         for domain, public in PUBLIC_ROUTES.items():
@@ -196,7 +204,7 @@ exec "$@"
                     self.server.paths[domain] = paths
                     result = self.check("erp-" + domain)
                     self.assertEqual(result.returncode == 0, expected is not None, result.stderr)
-                    self.assertEqual(self.server.calls, [expected + "?size=1"] if expected else [])
+                    self.assertEqual(self.server.calls, [expected + list_query(domain)] if expected else [])
 
     def test_direct_domain_probe_requires_versioned_get(self):
         for domain, public in PUBLIC_ROUTES.items():
@@ -207,7 +215,7 @@ exec "$@"
                 self.server.paths[domain][ROUTES[domain]] = {"get": {}}
                 result = self.check_candidate(domain)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(self.server.calls, [ROUTES[domain] + "?size=1"])
+                self.assertEqual(self.server.calls, [ROUTES[domain] + list_query(domain)])
 
     def test_auth_mismatched_or_inactive_profile_fails(self):
         for invalid in (dict(USER, employeeNumber="other-user"), dict(USER, userStatus="SUSPENDED")):
