@@ -7,6 +7,8 @@ import os
 import re
 import subprocess
 import time
+from tempfile import NamedTemporaryFile
+from contextlib import nullcontext
 
 REGION = "ap-northeast-2"
 TOPIC = "erp-dev-monitoring-alerts"
@@ -26,12 +28,14 @@ def aws(service, command, *args, payload=None):
     env = dict(os.environ, AWS_PAGER="", AWS_CLI_AUTO_PROMPT="off")
     env.pop("ERP_BUDGET_EMAIL", None)
     cmd = [env.get("AWS_CLI", "aws"), service, command, *args, "--region", region, "--output", "json"]
-    if payload is not None:
-        # Keep subscriber data out of argv, temporary files and shell history.
-        cmd += ["--cli-input-json", "file:///dev/stdin"]
     try:
-        proc = subprocess.run(cmd, input=json.dumps(payload) if payload else None, env=env,
-                              capture_output=True, text=True, timeout=60)
+        # The CLI may parse the payload more than once. A pipe is not seekable.
+        with (NamedTemporaryFile(mode="w", suffix=".json") if payload else nullcontext()) as tmp:
+            if tmp:
+                json.dump(payload, tmp)
+                tmp.flush()
+                cmd += ["--cli-input-json", "file://" + tmp.name]
+            proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60)
         if proc.returncode:
             if command == "describe-budget" and "(NotFoundException)" in proc.stderr:
                 return None
