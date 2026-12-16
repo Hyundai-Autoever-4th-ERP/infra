@@ -42,6 +42,9 @@ pipeline {
                         python -B ci/test-external-watch.py
                         python -B ci/test-restore-check.py
                         python -B ci/test-restore-drill.py
+                        python -B ci/test-business-probe.py
+                        python -B ci/test-stack-watch.py
+                        python -B ci/test-redis-metrics.py
                         python -B ci/test-db-sessions.py
                         python -B ci/test-gateway-sales-smoke.py
                         python -B ci/test-blue-green.py RecoveryTest

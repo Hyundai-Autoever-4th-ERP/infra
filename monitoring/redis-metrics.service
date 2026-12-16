@@ -1,0 +1,21 @@
+[Unit]
+Description=Collect local ERP Redis statistics for node_exporter
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /opt/erp/monitoring/redis-metrics.py
+TimeoutStartSec=15s
+UMask=0077
+MemoryMax=96M
+CPUQuota=25%
+LimitCORE=0
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateTmp=true
+PrivateDevices=true
+PrivateNetwork=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/erp-metrics
+RestrictAddressFamilies=AF_UNIX

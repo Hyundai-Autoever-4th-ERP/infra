@@ -1,0 +1,10 @@
+[Unit]
+Description=Check ERP business APIs every ten minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=10min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,21 @@
+[Unit]
+Description=Verify ERP profile, user, item and notification reads
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /opt/erp/monitoring/business-probe.py
+TimeoutStartSec=45s
+StateDirectory=erp-business-probe
+StateDirectoryMode=0700
+UMask=0077
+MemoryMax=96M
+CPUQuota=20%
+LimitCORE=0
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/erp-metrics
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
