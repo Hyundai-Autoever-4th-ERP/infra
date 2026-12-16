@@ -28,12 +28,15 @@ def main():
         raise SystemExit("Use separate instance roles")
     param = f"arn:aws:ssm:{REGION}:{account}:parameter/erp/monitoring/jenkins"
     rds = f"arn:aws:rds:{REGION}:{account}:db:erp-trial-shared"
+    restore = rds.rsplit(":", 1)[0] + ":erp-dev-restore-??????"
     policies = {
         "erp-jenkins": [dict(Action="ssm:PutParameter", Resource=param)],
         "erp-dev": [
-            dict(Action="ssm:GetParameter", Resource=[param, param.rsplit("/", 1)[0]+"/external-watch"]),
+            dict(Action="ssm:GetParameter", Resource=[param, param.rsplit("/", 1)[0] + "/external-watch",
+                                                      param.rsplit("/", 1)[0] + "/restore-drill"]),
             dict(Action="cloudwatch:GetMetricData", Resource="*"),
-            dict(Action="rds:DescribeDBInstances", Resource=rds),
+            dict(Action="rds:DescribeDBInstances", Resource=[rds, restore]),
+            dict(Action="rds:ListTagsForResource", Resource=restore),
         ],
     }
     for host, statements in policies.items():
