@@ -131,13 +131,20 @@ class BudgetTest(unittest.TestCase):
             self.run_budget(True)
         self.assertEqual(self.calls, [])
 
-    def test_account_profile_preserved_but_address_stays_in_stdin(self):
+    def test_account_profile_and_private_reusable_payload(self):
         payload = {"Address": EMAIL}
-        with patch.object(cost.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout="")) as proc:
+        def read_twice(cmd, **kwargs):
+            path = Path(cmd[-1].removeprefix("file://"))
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(json.loads(path.read_text()), payload)
+            self.assertEqual(json.loads(path.read_text()), payload)
+            return SimpleNamespace(returncode=0, stdout="")
+
+        with patch.object(cost.subprocess, "run", side_effect=read_twice) as proc:
             cost.aws("budgets", "create-budget", payload=payload)
         args, opts = proc.call_args
-        self.assertEqual(json.loads(opts["input"]), payload)
-        self.assertEqual(args[0][-2:], ["--cli-input-json", "file:///dev/stdin"])
+        self.assertEqual(args[0][-2], "--cli-input-json")
+        self.assertFalse(Path(args[0][-1].removeprefix("file://")).exists())
         self.assertIn("us-east-1", args[0])
         self.assertNotIn(EMAIL, str(args))
         self.assertEqual(opts["env"]["AWS_PROFILE"], "workstation")
