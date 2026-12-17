@@ -113,7 +113,7 @@ aws ssm start-session --target "$ERP_DEV_INSTANCE_ID" \
 
 1. 해당 버전의 `compose.dev.yaml`과 `monitoring/`을 개발 EC2의 `/opt/erp`에 반영한다. Jenkins에서 같은 커밋의 Gateway를 배포한다.
 2. 위의 SNS 주제와 권한, `/opt/erp/.env`의 판매·구매·재고·알림 DB 주소와 비밀번호를 확인한다. [준비 스크립트](prepare-alerting.sh)는 인스턴스 역할로 계정 번호를 조회하고 RDS 인증서 묶음을 준비한다. 슬롯 전환이 끝난 뒤 서버에서 관리자 권한으로 아래 명령을 실행한다. 모니터링 컨테이너만 재생성하고 기존 데이터 볼륨을 유지한다.
-3. 대시보드 8개와 패널 52개, 경보 규칙, Alertmanager, Redis 조회와 6개 서비스가 통과했는지 확인한다. 발신 테이블 연결 여부와 인앱 실패 건수는 별도로 출력한다. 새 서버라면 다음 절의 HTTPS 설정도 진행한다.
+3. [verify.sh](verify.sh)가 출력한 대시보드 수와 패널 수를 배포한 버전과 비교한다. 대시보드 수는 [JSON 파일](dashboards/) 개수로, 패널 수는 각 파일의 최상위 `panels` 배열 길이를 더해 확인한다. 경보 규칙, Alertmanager, Redis 조회와 6개 서비스가 통과했는지 확인한다. 발신 테이블 연결 여부와 인앱 실패 건수는 별도로 출력한다. 새 서버라면 다음 절의 HTTPS 설정도 진행한다.
 
 ```sh
 cd /opt/erp/monitoring
