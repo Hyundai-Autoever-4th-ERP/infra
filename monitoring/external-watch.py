@@ -103,15 +103,14 @@ def backup(rds, state, now):
     if status not in ("available", "backing-up"):
         # An unexpected DB state must not keep publishing a healthy heartbeat.
         raise RuntimeError("RDS backup check unavailable")
-    if db["BackupRetentionPeriod"] != 3:
+    if db["BackupRetentionPeriod"] < 1:
         return "stale"
-    if now.timestamp() < state.get("grace_until", 0):
-        return "starting"
     snapshots = rds.describe_db_snapshots(DBInstanceIdentifier=DB, SnapshotType="automated")["DBSnapshots"]
     ready = [s["SnapshotCreateTime"] for s in snapshots if s["Status"] == "available"]
     restore = db.get("LatestRestorableTime")
     if not ready or now - max(ready) > timedelta(hours=30) or not restore or now - restore > timedelta(hours=1):
-        return "stale"
+        return "starting" if now.timestamp() < state.get("grace_until", 0) else "stale"
+    state.pop("grace_until", None)
     return "ok"
 
 

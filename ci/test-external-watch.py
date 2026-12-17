@@ -106,6 +106,25 @@ class WatchTest(unittest.TestCase):
             conn.return_value.request.side_effect = TimeoutError
             self.assertFalse(watch.probe("cog-monitor", "/login", b"grafana"))
 
+    def test_one_day_retention_still_requires_snapshot_and_restore_point(self):
+        self.db.update(BackupRetentionPeriod=1, LatestRestorableTime=None)
+        self.assertEqual(self.run_check(NOW)["backup"], "stale")
+        self.db["LatestRestorableTime"] = NOW
+        self.assertEqual(self.run_check(NOW+MIN)["backup"], "ok")
+        self.rds.describe_db_snapshots.return_value = dict(DBSnapshots=[])
+        self.assertEqual(self.run_check(NOW+2*MIN)["backup"], "stale")
+
+    def test_fresh_backup_clears_alarm_during_startup(self):
+        self.db.update(DBInstanceStatus="stopped", BackupRetentionPeriod=1)
+        self.run_check(NOW)
+        self.db.update(DBInstanceStatus="available", LatestRestorableTime=None)
+        self.assertEqual(self.run_check(NOW+MIN)["backup"], "starting")
+        self.db["LatestRestorableTime"] = NOW+2*MIN
+        self.assertEqual(self.run_check(NOW+2*MIN)["backup"], "ok")
+        self.assertEqual(self.metrics.call_args.kwargs["MetricData"][-1]["Value"], 0)
+        self.db["LatestRestorableTime"] = None
+        self.assertEqual(self.run_check(NOW+3*MIN)["backup"], "stale")
+
     def test_backup_activation_grace_and_failure_without_ec2(self):
         self.nodes.clear()
         self.assertEqual(self.run_check(NOW-MIN)["backup"], "pending")
@@ -114,7 +133,7 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(self.run_check(NOW+MIN)["backup"], "stale")
         sent = self.metrics.call_args.kwargs["MetricData"][-1]
         self.assertEqual((sent["MetricName"], sent["Value"]), ("BackupStale", 1))
-        self.db.update(DBInstanceStatus="stopped", BackupRetentionPeriod=3)
+        self.db.update(DBInstanceStatus="stopped", BackupRetentionPeriod=3, LatestRestorableTime=None)
         self.run_check(NOW+2*MIN)
         self.db["DBInstanceStatus"] = "available"
         self.assertEqual(self.run_check(NOW+3*MIN)["backup"], "starting")
