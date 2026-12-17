@@ -30,7 +30,7 @@
 
 ## 알림이 늦을 때
 
-[Outbox와 인앱 전달 현황](https://cog-monitor.duckdns.org/d/erp-outbox)에서 먼저 마지막 조회 시각과 서비스별 연결 상태를 본다. Outbox는 구매·재고 서비스가 보내야 할 알림을 전송 전에 저장하는 곳이다. 발신이 늦은 경우와 알림 서비스가 접수한 뒤 전달에 실패한 경우는 따로 확인한다.
+[Outbox와 인앱 전달 현황](https://cog-monitor.duckdns.org/d/erp-outbox)에서 먼저 마지막 조회 시각과 서비스별 연결 상태를 본다. Outbox는 판매·구매·재고 서비스가 보내야 할 알림을 전송 전에 저장하는 곳이다. 발신이 늦은 경우와 알림 서비스가 접수한 뒤 전달에 실패한 경우는 따로 확인한다. [수신자 기준과 전송기 복구 절차](../outbox/README.md)에서 재시도 조건을 확인할 수 있다.
 
 | 화면 표시 | 확인할 내용 |
 | --- | --- |
@@ -49,7 +49,7 @@
 
 [수집기](collect-outbox.sh)는 기존 서비스 계정으로 TLS 인증서를 검증하고 [읽기 전용 집계](outbox.sql)를 마친 뒤 30초간 대기한다. SQL 실행은 3초로 제한한다. 이벤트 본문과 사용자 정보는 내보내지 않는다.
 
-- 구매·재고 DB의 `public.notification_outbox` 또는 우선순위가 높은 `public.erp_outbox_monitor` 뷰에서 `status`, `created_at`, `attempt_count`를 읽는다. 다른 구조를 쓰면 해당 컬럼과 상태값을 제공하는 뷰가 필요하다.
+- 판매·구매·재고 DB의 `public.notification_outbox` 또는 우선순위가 높은 `public.erp_outbox_monitor` 뷰에서 `status`, `created_at`, `attempt_count`를 읽는다. 다른 구조를 쓰면 해당 컬럼과 상태값을 제공하는 뷰가 필요하다.
 - 대기는 `PENDING`, `PROCESSING`, `RETRY`, `RETRYING`을 포함한다. 재시도는 `RETRY`, `RETRYING`, 이미 시도한 `PENDING`이며 대기 건수와 중복된다. 최종 실패는 `FAILED`, `DEAD`, `DEAD_LETTER`다. 처리한 기록은 `SENT`, `PUBLISHED`, `SUCCEEDED`로 구분한다.
 - 인앱 전달 실패는 알림 DB의 `notification_deliveries`에서 채널이 `INAPP`이고 상태가 `FAILED`인 전체 건수다. 실패가 이력으로 남으면 경보도 계속된다.
 
@@ -112,7 +112,7 @@ aws ssm start-session --target "$ERP_DEV_INSTANCE_ID" \
 ## 최초 설치와 검증
 
 1. 해당 버전의 `compose.dev.yaml`과 `monitoring/`을 개발 EC2의 `/opt/erp`에 반영한다. Jenkins에서 같은 커밋의 Gateway를 배포한다.
-2. 위의 SNS 주제와 권한, `/opt/erp/.env`의 구매·재고·알림 DB 주소와 비밀번호를 확인한다. [준비 스크립트](prepare-alerting.sh)는 인스턴스 역할로 계정 번호를 조회하고 RDS 인증서 묶음을 준비한다. 슬롯 전환이 끝난 뒤 서버에서 관리자 권한으로 아래 명령을 실행한다. 모니터링 컨테이너만 재생성하고 기존 데이터 볼륨을 유지한다.
+2. 위의 SNS 주제와 권한, `/opt/erp/.env`의 판매·구매·재고·알림 DB 주소와 비밀번호를 확인한다. [준비 스크립트](prepare-alerting.sh)는 인스턴스 역할로 계정 번호를 조회하고 RDS 인증서 묶음을 준비한다. 슬롯 전환이 끝난 뒤 서버에서 관리자 권한으로 아래 명령을 실행한다. 모니터링 컨테이너만 재생성하고 기존 데이터 볼륨을 유지한다.
 3. 대시보드 8개와 패널 52개, 경보 규칙, Alertmanager, Redis 조회와 6개 서비스가 통과했는지 확인한다. 발신 테이블 연결 여부와 인앱 실패 건수는 별도로 출력한다. 새 서버라면 다음 절의 HTTPS 설정도 진행한다.
 
 ```sh
