@@ -68,7 +68,7 @@ Prometheus가 [경보](alerts.yml)를 판정하면 [Alertmanager](alertmanager.y
 - 개발 EC2의 `/etc/erp-jenkins-instance`에는 Jenkins 인스턴스 ID 한 줄을 넣는다. 아래 설치 절차에서 `cloud-metrics.timer`와 로그 수집기를 함께 시작한다. Node Exporter는 루트 디스크와 같은 파일시스템의 전용 폴더를 읽고 cAdvisor는 시스템의 cgroup을 읽는다. 두 컨테이너에는 Docker 소켓을 연결하지 않는다.
 - `deploy/erp-dev-image-cleanup.{service,timer}`를 개발 EC2의 `/etc/systemd/system`에 설치한다. `/opt/erp`에서 `. ./registry.env && python3 list-old-images.py "$DEV_ECR_REGISTRY"`로 대상을 검토하고 `systemctl daemon-reload && systemctl enable --now erp-dev-image-cleanup.timer`를 실행한다.
 - 개발 서버에서 `cloud-install.sh`를 실행하면 클라우드 지표, DB 세션, 업무 조회, 모니터링 자체 점검, Redis 수집을 위한 타이머를 등록한다. 먼저 아래 전용 계정 파일과 DB 인증서, 로그 수집기를 준비한다. 서비스별 최대 연결은 6개, 최소 유휴는 2개다. DB 세션 수집기는 각 DB에 한 번씩 순서대로 연결하며 자기 자신을 집계에서 제외한다.
-- 외부 감시에서 완료된 자동 스냅샷이 30시간을 넘기거나 복원 가능 시각이 1시간 이상 뒤처진 경우를 감지한다. 예약 중지나 기동 유예 동안에는 새 백업 판정을 내리지 않는다. Grafana에서 마지막 검사 시각과 현재 상태를 함께 확인한다.
+- 개발 DB의 자동 백업 보존 기간은 최소 1일이다. 백업이 꺼져 있으면 경보를 보낸다. 완료된 자동 스냅샷이 없거나 30시간을 넘긴 경우, 최근 복원 가능 시각이 없거나 1시간을 초과해 뒤처진 경우도 경보 대상이다. DB가 중지된 동안은 검사를 건너뛴다. 재기동 후 첫 1시간은 스냅샷과 복원 시각에 대한 경보를 유예하되, 두 조건이 충족되면 즉시 정상으로 판정한다. Grafana에서 마지막 검사 시각과 현재 상태를 함께 확인한다.
 - 관리 환경에서 `python3 monitoring/restore-check.py --install`로 월만 입력받는 전용 SSM 문서를 등록한다. `python3 monitoring/restore-setup.py`로 확인한 후 `--apply`를 붙여 복원 일정과 정리 전용 일정을 설치한다. 2027년 1월부터 한국 시간 10~16시대에 서버와 DB가 준비되면 한 달에 한 번 비공개 임시 DB에 복원한다. 서비스별 테이블 읽기와 임시 DB 삭제를 확인한다. 상태는 `/erp/monitoring/restore-drill`에서 확인한다.
 
 ## 메일이 왔을 때
