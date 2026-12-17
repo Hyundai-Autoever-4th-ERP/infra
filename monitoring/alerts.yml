@@ -40,6 +40,7 @@ groups:
           (
             absent(erp_outbox:checked{service="procurement"})
             or absent(erp_outbox:checked{service="inventory"})
+            or absent(erp_outbox:checked{service="sales"})
             or absent(erp_outbox:checked{service="notification"})
           ) and on () erp_outbox:scan_fresh
         for: 1m

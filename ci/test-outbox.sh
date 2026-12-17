@@ -19,6 +19,7 @@ sql() {
 scan() {
     metrics=$(docker exec -e ONCE=1 -e METRICS_DIR=/tmp \
         -e PROCUREMENT_DB_URL=jdbc:postgresql://127.0.0.1:5432/procurement -e PROCUREMENT_DB_PASSWORD=fixture \
+        -e SALES_DB_URL=jdbc:postgresql://127.0.0.1/sales -e SALES_DB_PASSWORD=fixture \
         -e INVENTORY_DB_URL=jdbc:postgresql://127.0.0.1/inventory -e INVENTORY_DB_PASSWORD=fixture \
         -e NOTIFICATION_DB_URL=jdbc:postgresql://127.0.0.1/notification -e NOTIFICATION_DB_PASSWORD=fixture \
         "$db" sh -ec 'sh /tmp/collect-outbox.sh; cat /tmp/outbox.prom')
@@ -37,6 +38,8 @@ no_pending() {
 
 sql <<'SQL'
 CREATE ROLE procurement_app LOGIN PASSWORD 'fixture';
+CREATE ROLE sales_app LOGIN PASSWORD 'fixture';
+CREATE DATABASE sales OWNER sales_app;
 CREATE ROLE inventory_app LOGIN PASSWORD 'fixture';
 CREATE ROLE noti_app LOGIN PASSWORD 'fixture';
 CREATE DATABASE procurement;
@@ -48,7 +51,7 @@ GRANT SELECT ON notification_deliveries TO noti_app;
 INSERT INTO notification_deliveries VALUES ('INAPP', 'FAILED'), ('INAPP', 'SENT'), ('EMAIL', 'FAILED');
 SQL
 scan 1
-for service in procurement inventory; do
+for service in procurement inventory sales; do
     expect "erp_outbox_source_ready{service=\"$service\"} 0"
     expect "erp_outbox_scrape_success{service=\"$service\"} 1"
 done
@@ -61,6 +64,10 @@ GRANT SELECT ON notification_outbox TO procurement_app;
 INSERT INTO notification_outbox VALUES
     ('PENDING', now(), 0), ('PENDING', now(), 1), ('RETRY', now() - interval '10 minutes', 2),
     ('FAILED', now() - interval '1 day', 3), ('SENT', now() - interval '2 days', 1);
+\connect sales
+CREATE TABLE notification_outbox (status text, created_at timestamptz, attempt_count int);
+GRANT SELECT ON notification_outbox TO sales_app;
+INSERT INTO notification_outbox VALUES ('SENT', now(), 1);
 \connect inventory
 CREATE TABLE events (state text, created_at timestamptz, attempts int);
 CREATE VIEW erp_outbox_monitor AS SELECT state AS status, created_at, attempts AS attempt_count FROM events;
@@ -68,7 +75,7 @@ GRANT SELECT ON erp_outbox_monitor TO inventory_app;
 INSERT INTO events VALUES ('PROCESSING', now(), 1);
 SQL
 scan 1
-for service in procurement inventory; do
+for service in procurement inventory sales; do
     expect "erp_outbox_scrape_success{service=\"$service\"} 1"
     expect "erp_outbox_source_ready{service=\"$service\"} 1"
 done
@@ -88,7 +95,7 @@ UPDATE events SET state='PUBLISHED';
 UPDATE notification_deliveries SET delivery_status='SENT' WHERE channel='INAPP';
 SQL
 scan 0
-for service in procurement inventory; do
+for service in procurement inventory sales; do
     for metric in pending oldest_pending_seconds retrying failed; do
         expect "erp_outbox_$metric{service=\"$service\"} 0"
     done
@@ -100,10 +107,12 @@ sql <<'SQL'
 ALTER TABLE notification_outbox RENAME TO custom_outbox;
 \connect inventory
 UPDATE events SET state='UNKNOWN';
+\connect sales
+UPDATE notification_outbox SET status='UNKNOWN';
 SQL
-echo 'Expecting unsupported Outbox errors for procurement and inventory'
+echo 'Expecting unsupported Outbox errors for procurement, inventory and sales'
 scan 0
-for service in procurement inventory; do
+for service in procurement inventory sales; do
     expect "erp_outbox_scrape_success{service=\"$service\"} 0"
 done
 no_pending

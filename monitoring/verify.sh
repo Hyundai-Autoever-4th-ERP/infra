@@ -39,7 +39,7 @@ for attempt in range(30):
             if not metrics(expr):
                 raise ValueError("Missing: " + expr)
         outbox = grafana("/api/dashboards/uid/erp-outbox")["dashboard"]
-        if len(outbox["panels"]) != 11:
+        if len(outbox["panels"]) != 13:
             raise ValueError("Outbox dashboard unavailable")
         uids = ["erp-dev", "erp-outbox", "erp-api", "erp-infra", "erp-containers", "erp-db", "erp-cicd", "erp-logs"]
         boards = [grafana("/api/dashboards/uid/" + uid)["dashboard"] for uid in uids]
@@ -71,10 +71,10 @@ for attempt in range(30):
         if time.time() - stamp > 120 or stamp < int(os.getenv("MIN_SCAN_EPOCH", "0")):
             raise ValueError("Waiting for fresh aggregates")
         checked = {s["metric"]["service"] for s in metrics("erp_outbox:checked")}
-        if checked != {"procurement", "inventory", "notification"}:
+        if checked != {"sales", "procurement", "inventory", "notification"}:
             raise ValueError("DB checks succeeded for: " + ", ".join(sorted(checked)))
         sources = {s["metric"]["service"]: s["value"][1] for s in metrics("erp_outbox_source_ready")}
-        if set(sources) != {"procurement", "inventory"} or set(sources.values()) - {"0", "1"}:
+        if set(sources) != {"sales", "procurement", "inventory"} or set(sources.values()) - {"0", "1"}:
             raise ValueError("Outbox readiness unavailable")
         print("Grafana", len(boards), "dashboards,", sum(len(b["panels"]) for b in boards), "panels")
         print("Prometheus, Loki, node, cAdvisor, RDS, Alertmanager, Redis blocklist and 6 service probes OK")
