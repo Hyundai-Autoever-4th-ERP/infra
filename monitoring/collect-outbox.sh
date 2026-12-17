@@ -51,6 +51,7 @@ export PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=3000'
 while :; do
     {
         check procurement "$PROCUREMENT_DB_URL" procurement_app "$PROCUREMENT_DB_PASSWORD"
+        check sales "$SALES_DB_URL" sales_app "$SALES_DB_PASSWORD"
         check inventory "$INVENTORY_DB_URL" inventory_app "$INVENTORY_DB_PASSWORD"
         check notification "$NOTIFICATION_DB_URL" noti_app "$NOTIFICATION_DB_PASSWORD"
         printf 'erp_outbox_last_scan_timestamp_seconds %s\n' "$(date +%s)"

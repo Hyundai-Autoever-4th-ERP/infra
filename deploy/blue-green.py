@@ -58,7 +58,7 @@ def route(service, slot):
     if domain == "notification":
         # Each inbound and outbound network pair preserves the original caller identity.
         servers = [(f"notify-in-{caller}", f"{domain}-{slot}-from-{caller}")
-                   for caller in ("gateway", "procurement", "inventory")]
+                   for caller in ("gateway", "procurement", "inventory", "sales")]
     else:
         listener = "item-ingress" if domain == "item" else "domain-ingress"
         servers = [(listener, f"{domain}-{slot}")]

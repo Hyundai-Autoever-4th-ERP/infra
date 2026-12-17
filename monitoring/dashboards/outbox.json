@@ -77,7 +77,7 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "**Outbox**는 다른 서비스에 보낼 알림을 전송 전에 저장하는 테이블입니다. 구매·재고에 아직 테이블이 없으면 **미연결**로 표시됩니다. **조회 성공**일 때만 건수를 확인하세요.\n\n**인앱 전달 실패**는 알림 서비스가 요청을 받은 뒤 발생한 실패로, 발신 실패와 따로 집계합니다. 마지막 조회 후 120초가 넘으면 이전 값을 숨깁니다. 빈칸이나 `No data`는 0건을 뜻하지 않습니다."
+        "content": "**Outbox**는 다른 서비스에 보낼 알림을 전송 전에 저장하는 테이블입니다. 판매·구매·재고에 아직 테이블이 없으면 **미연결**로 표시됩니다. **조회 성공**일 때만 건수를 확인하세요.\n\n**인앱 전달 실패**는 알림 서비스가 요청을 받은 뒤 발생한 실패로, 발신 실패와 따로 집계합니다. 마지막 조회 후 120초가 넘으면 이전 값을 숨깁니다. 빈칸이나 `No data`는 0건을 뜻하지 않습니다."
       }
     },
     {
@@ -913,12 +913,279 @@
       }
     },
     {
+      "id": 12,
+      "title": "판매 · Outbox 연결",
+      "type": "stat",
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 6,
+        "h": 4
+      },
+      "description": "판매 서비스(sales)의 수집 설정과 최근 조회 결과를 함께 표시합니다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "erp-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "erp-prom"
+          },
+          "expr": "(erp_outbox_scrape_success{service=\"sales\"} == 0 and on() erp_outbox:scan_fresh) or on(service) ((erp_outbox_source_ready{service=\"sales\"} + 1) and on(service) erp_outbox:checked)",
+          "legendFormat": "판매",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "min": 0,
+          "noValue": "수집 안 됨",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "gray",
+                "value": 1
+              },
+              {
+                "color": "green",
+                "value": 2
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "조회 실패",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "미연결",
+                  "color": "gray"
+                },
+                "2": {
+                  "text": "조회 성공",
+                  "color": "green"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 13,
+      "title": "판매 · 발신 현황",
+      "type": "stat",
+      "gridPos": {
+        "x": 6,
+        "y": 16,
+        "w": 18,
+        "h": 4
+      },
+      "description": "대기 10건 이상 또는 최장 대기 5분 이상이 2분간 지속되면 경보가 발생합니다. 재시도는 1건 이상이 5분간, 발신 실패는 1건 이상이 1분간 지속될 때 경보가 발생합니다. 색상은 현재 값의 기준 초과 여부를 보여 줍니다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "erp-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "erp-prom"
+          },
+          "expr": "erp_outbox_pending{service=\"sales\"} and on(service) erp_outbox:ready",
+          "legendFormat": "대기 중",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "erp-prom"
+          },
+          "expr": "erp_outbox_oldest_pending_seconds{service=\"sales\"} and on(service) erp_outbox:ready",
+          "legendFormat": "최장 대기 시간",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "erp-prom"
+          },
+          "expr": "erp_outbox_retrying{service=\"sales\"} and on(service) erp_outbox:ready",
+          "legendFormat": "재시도 중",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "erp-prom"
+          },
+          "expr": "erp_outbox_failed{service=\"sales\"} and on(service) erp_outbox:ready",
+          "legendFormat": "발신 실패",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:건",
+          "decimals": 0,
+          "min": 0,
+          "noValue": "수집값 없음",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "대기 중"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 10
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "최장 대기 시간"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 300
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "재시도 중"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
       "id": 10,
       "title": "ERP 전체 · 현재 발생 중인 경보",
       "type": "stat",
       "gridPos": {
         "x": 0,
-        "y": 16,
+        "y": 20,
         "w": 8,
         "h": 8
       },
@@ -996,7 +1263,7 @@
       "type": "state-timeline",
       "gridPos": {
         "x": 8,
-        "y": 16,
+        "y": 20,
         "w": 16,
         "h": 8
       },

@@ -30,13 +30,16 @@ x-procurement: &procurement
 x-sales: &sales
   <<: *slot
   extends: {file: compose.dev.yaml, service: erp-sales}
-  networks: [default, item-clients]
+  networks: [default, item-clients, notify-in-sales]
 x-notification: &notification
   <<: *slot
   extends: {file: compose.dev.yaml, service: erp-notification}
   environment:
     GATEWAY_PEER: gateway
-    TRUSTED_SERVICE_PEERS: erp-procurement,erp-inventory
+    TRUSTED_SERVICE_PEERS: erp-procurement,erp-inventory,erp-sales
+    NOTIFICATION_SALES_KEY: ${NOTIFICATION_SALES_KEY:-}
+    NOTIFICATION_PROCUREMENT_KEY: ${NOTIFICATION_PROCUREMENT_KEY:-}
+    NOTIFICATION_INVENTORY_KEY: ${NOTIFICATION_INVENTORY_KEY:-}
 services:
   erp-auth: *legacy
   erp-item: *legacy
@@ -75,6 +78,8 @@ services:
         aliases: [notify-in-procurement, erp-notification]
       notify-in-inventory:
         aliases: [notify-in-inventory, erp-notification]
+      notify-in-sales:
+        aliases: [notify-in-sales, erp-notification]
       # Notification checks the remote peer IP against the publisher identity.
       # Each ingress uses a different backend link and keeps the original peer's DNS name.
       notify-out-gateway:
@@ -83,6 +88,8 @@ services:
         aliases: [erp-procurement]
       notify-out-inventory:
         aliases: [erp-inventory]
+      notify-out-sales:
+        aliases: [erp-sales]
 
   gateway-blue:
     <<: *gateway
@@ -132,6 +139,8 @@ services:
         aliases: [notification-blue-from-procurement]
       notify-out-inventory:
         aliases: [notification-blue-from-inventory]
+      notify-out-sales:
+        aliases: [notification-blue-from-sales]
   notification-green:
     <<: *notification
     image: ${BG_NOTIFICATION_GREEN:-${NOTIFICATION_IMAGE}}
@@ -142,6 +151,8 @@ services:
         aliases: [notification-green-from-procurement]
       notify-out-inventory:
         aliases: [notification-green-from-inventory]
+      notify-out-sales:
+        aliases: [notification-green-from-sales]
 
 networks:
   item-clients: {internal: true}
@@ -149,7 +160,9 @@ networks:
   notify-in-gateway: {internal: true}
   notify-in-procurement: {internal: true}
   notify-in-inventory: {internal: true}
+  notify-in-sales: {internal: true}
   # One outbound route is required for Notification to reach RDS and its mail provider.
   notify-out-gateway: {}
   notify-out-procurement: {internal: true}
   notify-out-inventory: {internal: true}
+  notify-out-sales: {internal: true}

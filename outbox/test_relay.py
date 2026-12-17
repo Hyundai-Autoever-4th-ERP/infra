@@ -1,0 +1,57 @@
+import unittest
+from datetime import datetime, timezone
+from unittest.mock import Mock, patch
+
+import relay
+
+
+class DeliveryTest(unittest.TestCase):
+    def setUp(self):
+        self.db = Mock()
+        self.event = dict(event_type="SO_APPROVED", event_id="SO_APPROVED:SO-1",
+                          source_id="SO-1", recipient="B001", recipients=None,
+                          occurred_at=datetime.now(timezone.utc), attempt_count=1)
+        self.db.execute.return_value.fetchone.return_value = self.event
+
+    @patch("relay.publish")
+    def test_retry_keeps_original_payload_and_audience(self, publish):
+        publish.side_effect = [TimeoutError(), None]
+        relay.deliver(self.db, "sales", b"secret")
+        self.assertEqual(self.db.execute.call_args.args[1][:3], ("RETRY", "TimeoutError", 2))
+        self.event.update(attempt_count=2, recipients=["B001"], recipient="B002")
+        relay.deliver(self.db, "sales", b"secret")
+        self.assertEqual(publish.call_args_list[0], publish.call_args_list[1])
+        self.assertEqual(publish.call_args.args[2]["recipientEmployeeNumber"], "B001")
+        self.assertEqual(self.db.execute.call_args.args[1][0], "SENT")
+
+    @patch("relay.publish")
+    def test_missing_recipient_never_counts_as_sent(self, publish):
+        self.event.update(attempt_count=10, recipient=None)
+        relay.deliver(self.db, "sales", b"secret")
+        publish.assert_not_called()
+        self.assertEqual(self.db.execute.call_args.args[1][0], "FAILED")
+
+    @patch("relay.publish")
+    def test_wrong_domain_never_sends(self, publish):
+        relay.deliver(self.db, "inventory", b"secret")
+        publish.assert_not_called()
+        self.assertEqual(self.db.execute.call_args.args[1][0], "RETRY")
+
+    @patch("relay.publish")
+    def test_stale_claim_cannot_deliver(self, publish):
+        self.db.execute.return_value.rowcount = 0
+        relay.deliver(self.db, "sales", b"secret")
+        publish.assert_not_called()
+        self.assertIn("attempt_count=%s", self.db.execute.call_args.args[0])
+
+    @patch("relay.build_opener")
+    def test_requires_accepted_matching_receipt(self, opener):
+        response = opener.return_value.open.return_value.__enter__.return_value
+        response.status = 202
+        response.read.return_value = b'{"success":true,"data":{"eventId":"other","accepted":true}}'
+        with self.assertRaises(ValueError):
+            relay.publish("sales", b"test", {"eventId": "id"})
+
+
+if __name__ == "__main__":
+    unittest.main()

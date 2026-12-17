@@ -221,14 +221,15 @@ services:
                 notification = "notification-" + slot
                 for source, peer_name in (("gateway", "gateway"),
                                           ("procurement-" + slot, "erp-procurement"),
-                                          ("inventory-" + slot, "erp-inventory")):
+                                          ("inventory-" + slot, "erp-inventory"),
+                                          ("sales-" + slot, "erp-sales")):
                     reply = call(*compose, "exec", "-T", source, "curl", "-fsS", "--max-time", "4",
                                  "http://erp-notification:8086/actuator/health", capture=True)
                     remote = json.loads(reply)["peer"]
                     dns = call(*compose, "exec", "-T", notification, "getent", "hosts", peer_name, capture=True)
                     self.assertEqual(remote, dns.split()[0], source)
                 # Other domain slots do not have a Notification ingress or backend interface.
-                for source in ("sales-" + slot, "auth-" + slot):
+                for source in ("auth-" + slot,):
                     lookup = subprocess.run([*compose, "exec", "-T", source, "getent", "hosts",
                                              "erp-notification"], capture_output=True)
                     self.assertEqual(lookup.returncode, 2, source)

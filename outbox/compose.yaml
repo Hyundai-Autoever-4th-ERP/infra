@@ -1,0 +1,52 @@
+name: erp-relays
+x-env: &env
+  AUTH_DB_URL: ${AUTH_DB_URL:?Set auth DB URL}
+  PGSSLMODE: verify-full
+  PGSSLROOTCERT: /cert/rds.pem
+x-relay: &relay
+  build: .
+  restart: unless-stopped
+  read_only: true
+  mem_limit: 80m
+  cpus: 0.15
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  logging:
+    driver: json-file
+    options: {max-size: 2m, max-file: "2"}
+  volumes: [/opt/erp/.monitoring/rds.pem:/cert/rds.pem:ro]
+services:
+  sales:
+    <<: *relay
+    networks: [default, notify-in-sales]
+    environment:
+      <<: *env
+      DOMAIN: sales
+      DOMAIN_DB_URL: ${SALES_DB_URL:?Set sales DB URL}
+      PGUSER: sales_app
+      PGPASSWORD: ${SALES_DB_PASSWORD:?Set sales DB password}
+      PUBLISHER_KEY: ${NOTIFICATION_SALES_KEY:?Set sales publisher key}
+  inventory:
+    <<: *relay
+    networks: [default, notify-in-inventory]
+    environment:
+      <<: *env
+      DOMAIN: inventory
+      DOMAIN_DB_URL: ${INVENTORY_DB_URL:?Set inventory DB URL}
+      PGUSER: inventory_app
+      PGPASSWORD: ${INVENTORY_DB_PASSWORD:?Set inventory DB password}
+      PUBLISHER_KEY: ${NOTIFICATION_INVENTORY_KEY:?Set inventory publisher key}
+  procurement:
+    <<: *relay
+    networks: [default, notify-in-procurement]
+    environment:
+      <<: *env
+      DOMAIN: procurement
+      DOMAIN_DB_URL: ${PROCUREMENT_DB_URL:?Set procurement DB URL}
+      PGUSER: procurement_app
+      PGPASSWORD: ${PROCUREMENT_DB_PASSWORD:?Set procurement DB password}
+      PUBLISHER_KEY: ${NOTIFICATION_PROCUREMENT_KEY:?Set procurement publisher key}
+networks:
+  notify-in-sales: {external: true, name: erp-dev_notify-in-sales}
+  notify-in-inventory: {external: true, name: erp-dev_notify-in-inventory}
+  notify-in-procurement: {external: true, name: erp-dev_notify-in-procurement}

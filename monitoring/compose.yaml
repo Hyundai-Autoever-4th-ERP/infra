@@ -76,6 +76,8 @@ services:
     environment:
       PGSSLMODE: verify-full
       PGSSLROOTCERT: /collector/rds.pem
+      SALES_DB_URL: ${SALES_DB_URL:?Set sales JDBC URL}
+      SALES_DB_PASSWORD: ${SALES_DB_PASSWORD:?Set sales password}
       INVENTORY_DB_URL: ${INVENTORY_DB_URL:?Set inventory JDBC URL}
       INVENTORY_DB_PASSWORD: ${INVENTORY_DB_PASSWORD:?Set inventory password}
       PROCUREMENT_DB_URL: ${PROCUREMENT_DB_URL:?Set procurement JDBC URL}
