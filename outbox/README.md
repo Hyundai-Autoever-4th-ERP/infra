@@ -15,9 +15,26 @@
 
 1. 판매·구매·재고의 스키마에서 Outbox 테이블과 트리거를 적용한다. 구매는 SQL 자동 초기화가 꺼져 있다. 과거 주문은 다시 발송하지 않는다.
 2. Auth DB 소유자로 [recipients.sql](recipients.sql)을 적용한다. 세 DB와 Auth가 같은 PostgreSQL 클러스터에 있어야 한다. 역할별 뷰만 공개한다. 각 도메인 전송기에는 해당 앱 DB 계정을 사용한다.
-3. 서버의 권한 600인 `/opt/erp/.env`에 `NOTIFICATION_PUBLISHERS=erp-sales,erp-inventory,erp-procurement`와 `NOTIFICATION_SALES_KEY`, `NOTIFICATION_INVENTORY_KEY`, `NOTIFICATION_PROCUREMENT_KEY`를 설정한다. 각 키는 독립적인 난수 32바이트를 16진수로 인코딩한다. 기존 환경에서는 도메인 라우터에 판매용 내부 망 두 개를 먼저 연결한다.
+3. 서버의 권한 600인 `/opt/erp/.env`에 `NOTIFICATION_PUBLISHERS=erp-sales,erp-inventory,erp-procurement`와 `NOTIFICATION_SALES_KEY`, `NOTIFICATION_INVENTORY_KEY`, `NOTIFICATION_PROCUREMENT_KEY`를 설정한다. 각 키는 독립적인 난수 32바이트를 16진수로 인코딩한다. 기존 환경에서 판매 경로를 처음 추가할 때는 도메인 라우터에 `notify-in-sales`와 `notify-out-sales`를 연결한다. 현재 활성 알림 슬롯에도 `notify-out-sales`를 연결한다. [Compose 설정](../compose.blue-green.yaml)의 DNS 별칭을 유지한다.
+   - 알림 배포 전에 활성 슬롯을 유지한 채 [라우팅 생성기](../deploy/blue-green.py)의 `route("erp-notification", 활성슬롯)` 결과와 기존 파일을 비교한다. 판매 리스너 한 개만 추가되는지 확인한 뒤 같은 슬롯으로 `switch`를 실행한다. 다른 변경이나 진행 중인 배포가 있으면 먼저 원인을 확인한다.
+   - 이전 파일을 그대로 두면 다음 배포의 활성 슬롯 검사에서 `Unrecognized route for erp-notification` 오류가 발생한다. 알림 목록과 현재 슬롯의 응답 헤더를 확인한 뒤 배포를 재개한다.
 4. 알림 서비스를 새 설정으로 배포하고 각 발신 전용 망에서 `http://erp-notification:8086/actuator/health`를 확인한다. 발신 요청은 Gateway를 거치지 않는다.
-5. `/opt/erp/outbox`에서 `docker compose --env-file ../.env up -d --build`를 실행한다. 일부만 연결할 때는 명령 끝에 준비된 서비스 이름만 지정한다. 중단은 같은 위치에서 `docker compose --env-file ../.env stop`을 실행한다. 대기 행은 DB에 남는다.
+5. 개발 EC2의 Buildx 0.12에서는 Compose 빌드가 실패하므로 아래처럼 이미지를 한 번 빌드한 뒤 세 전송기에 사용한다. 일부만 연결할 때는 마지막 명령 끝에 준비된 서비스 이름만 지정한다.
+
+```sh
+cd /opt/erp/outbox
+docker build -t erp-relays-sales -t erp-relays-inventory -t erp-relays-procurement .
+docker compose --env-file ../.env up -d --no-build
+```
+
+중단은 같은 위치에서 `docker compose --env-file ../.env stop`을 실행한다. 대기 행은 DB에 남는다.
+
+## 2026년 12월 17일 검증
+
+- 개발 서버에서 테스트 주문과 재고를 변경해 판매 5종, 구매 2종, 재고 1종을 확인했다. 역할별 단체 발송은 테스트 사번으로 제한했다. 세 DB에서 모두 첫 시도에 SENT로 바뀌었다.
+- 별도의 승인 대기 주문을 준비해 본사 계정으로 실제 승인 API를 호출했다. 재고 3개가 예약됐고 응답을 받은 뒤 1.62초 만에 요청자의 알림함에서 승인 알림 1건을 확인했다. 같은 주문을 다시 승인하면 409가 반환되고 알림은 늘지 않았다. 이 시간은 한 번의 관찰값이다.
+- 읽은 승인 알림을 다시 전송해 전체 8건, 미확인 7건과 최초 읽음 시각이 유지되는지 확인했다. 검증 후 임시 계정과 업무 데이터, 알림을 삭제했다.
+- 로컬에서 알림 서비스가 중단된 동안 29건을 보냈다. 복구 후 여러 수신자에게 전달된 알림은 총 47건이었다. 전체를 다시 전송해도 47건으로 유지됐다.
 
 ## 실패 확인
 
