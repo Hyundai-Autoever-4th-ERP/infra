@@ -266,7 +266,7 @@ async def main():
     async with (
         ClientSession(
             connector=TCPConnector(limit=650, ssl=sslctx),
-            timeout=ClientTimeout(total=40),
+            timeout=ClientTimeout(total=None, sock_connect=5, sock_read=40),
         ) as client,
         async_playwright() as pw,
     ):

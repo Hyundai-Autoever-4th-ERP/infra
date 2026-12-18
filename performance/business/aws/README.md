@@ -20,3 +20,18 @@
 ## 정리
 
 App의 Grafana는 로컬 18301 포트로만 제공한다. SSH 터널을 통해 그래프를 저장하고, App의 app-stats.log와 Client의 결과 파일을 회수한다. **EC2의 100분 후 종료 예약은 RDS를 정리하지 않는다.** 일회성 스택을 삭제하고 DELETE_COMPLETE와 DB 삭제를 확인한 뒤 임시 키 페어도 삭제한다. 이 스택의 DB는 삭제 시 스냅샷을 남기지 않는다.
+
+## 알림과 DB 지표를 포함하는 회차
+
+1. App용 compose.json을 만든 직후 같은 디렉터리에서 `python3 "$P/enable-metrics.py"`를 실행한다. 생성한 metrics-token은 App에만 600으로 복사한다. 키는 실행마다 새로 생성한다. App에서 metrics.sh는 root로 실행한다.
+2. stream.seconds 설정을 지원하는 알림 이미지와 스트림의 정지 여부를 다시 검사하는 Gateway를 함께 사용한다. 이 실험에서만 연결 상한을 120초로 설정한다. 토큰 만료가 먼저 오면 그 시점에 종료한다.
+3. Grafana의 Prometheus에서 `up{job="workload"}` 두 대상이 모두 1인지 확인한다. `monitoring/dashboards/delivery.json`을 가져올 때 데이터 소스 UID는 테스트 환경의 erp-prometheus로 지정한다. 이벤트 지연은 업무 이벤트 발생 시각부터 수신자별 최초 알림함 커밋까지다. 사용자가 화면을 본 시간은 포함하지 않는다.
+
+기본 `versions`는 최초 측정용이다. 재측정할 때는 이 파일을 복사해 gateway, notification, item 세 줄의 SHA를 [비교 결과](https://github.com/Hyundai-Autoever-4th-ERP/infra/wiki/business-load-test-results)에 기록한 커밋으로 바꾼다. 각 저장소에서 해당 커밋을 가져온 후 복사본의 절대 경로를 `ERP_VERSIONS_FILE`로 지정해 stage.sh를 실행한다.
+
+SSH 터널을 연결하고 테스트용 Grafana 암호를 실행 디렉터리의 `metrics/grafana.key`에 권한 600으로 저장한다. 다음 두 명령에서 시작·종료 시각은 250명 유지 구간의 Unix 밀리초다.
+
+```bash
+python3 "$P/grafana.py" "$START_MS" "$END_MS" api.png
+python3 "$P/grafana.py" "$START_MS" "$END_MS" delivery.png delivery
+```

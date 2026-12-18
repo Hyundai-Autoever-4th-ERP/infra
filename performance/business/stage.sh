@@ -28,6 +28,6 @@ while read -r service ref; do
         cp "$jar" "$dest/$service.jar"
         if [[ $service != gateway ]]; then cp "$src"/src/main/resources/*.sql "$dest/db/$service/"; fi
     fi
-done < "$base/performance/business/versions"
+done < "${ERP_VERSIONS_FILE:-$base/performance/business/versions}"
 cp "$dest/src/gateway/compose.dev.yaml" "$dest/"
 cp -R "$dest/src/gateway/outbox" "$dest/"

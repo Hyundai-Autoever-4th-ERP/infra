@@ -12,9 +12,14 @@ base = "http://127.0.0.1:18301"
 password = Path("metrics/grafana.key").read_text().strip()
 
 
-async def capture(start, end, target):
+async def capture(start, end, target, dashboard):
+    if dashboard not in ("api", "delivery"):
+        raise ValueError("Select api or delivery")
     board = json.loads(
-        (Path(__file__).resolve().parents[2] / "monitoring/dashboards/api.json")
+        (
+            Path(__file__).resolve().parents[2]
+            / f"monitoring/dashboards/{dashboard}.json"
+        )
         .read_text()
         .replace('"erp-prom"', '"erp-prometheus"')
     )
@@ -50,4 +55,11 @@ async def capture(start, end, target):
 
 
 if __name__ == "__main__":
-    asyncio.run(capture(int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]))
+    asyncio.run(
+        capture(
+            int(sys.argv[1]),
+            int(sys.argv[2]),
+            sys.argv[3],
+            sys.argv[4] if len(sys.argv) > 4 else "api",
+        )
+    )

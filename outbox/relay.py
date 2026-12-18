@@ -7,7 +7,10 @@ import logging
 import os
 import time
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPConnection
+from threading import local
+from collections import OrderedDict
 
 import psycopg
 from psycopg.rows import dict_row
@@ -32,9 +35,10 @@ FROM candidate c WHERE o.event_id=c.event_id RETURNING o.*
 """
 
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, *args):
-        return None
+workers = ThreadPoolExecutor(max_workers=4)
+connections = local()
+# A restart loses only this optimization. The inbox still deduplicates by event and employee.
+confirmed = OrderedDict()
 
 
 def connect(jdbc):
@@ -60,15 +64,49 @@ def token(domain, key):
 
 
 def publish(domain, key, payload):
-    req = Request("http://erp-notification:8086/internal/notifications/events",
-                  data=json.dumps(payload).encode(), headers={"Content-Type": "application/json",
-                  "Authorization": "Bearer " + token(domain, key)})
-    with build_opener(ProxyHandler({}), NoRedirect()).open(req, timeout=4) as response:
-        result = json.load(response)
-        receipt = result.get("data") or {}
-        if (response.status != 202 or result.get("success") is not True
-                or receipt.get("accepted") is not True or receipt.get("eventId") != payload["eventId"]):
-            raise ValueError("Invalid receipt")
+    conn = getattr(connections, "http", None)
+    if conn is None:
+        conn = connections.http = HTTPConnection("erp-notification", 8086, timeout=4)
+    try:
+        conn.request("POST", "/internal/notifications/events", json.dumps(payload).encode(),
+                     {"Content-Type": "application/json", "Authorization": "Bearer " + token(domain, key)})
+        with conn.getresponse() as response:
+            result = json.load(response)
+            receipt = result.get("data") or {}
+            if (response.status != 202 or result.get("success") is not True
+                    or receipt.get("accepted") is not True or receipt.get("eventId") != payload["eventId"]):
+                raise ValueError("Invalid receipt")
+    except Exception:
+        conn.close()
+        connections.http = None
+        raise
+
+
+def send_group(domain, key, event, targets):
+    identity = (domain, event["event_id"], event["occurred_at"])
+    sent = confirmed.get(identity, set()) if event["attempt_count"] > 1 else set()
+    pending = [employee for employee in targets if employee not in sent]
+    # Wait for every response in the batch before handling failures.
+    for offset in range(0, len(pending), 4):
+        batch = {}
+        for employee in pending[offset:offset + 4]:
+            payload = dict(eventId=event["event_id"], type=event["event_type"], recipientEmployeeNumber=employee,
+                           sourceType=ROUTES[domain][0], sourceId=event["source_id"],
+                           occurredAt=event["occurred_at"].isoformat())
+            batch[employee] = workers.submit(publish, domain, key, payload)
+        failure = None
+        for employee, task in batch.items():
+            try:
+                task.result()
+                sent.add(employee)
+            except Exception as exc:
+                failure = exc
+        if failure:
+            confirmed[identity] = sent
+            if len(confirmed) > 128:
+                confirmed.popitem(last=False)
+            raise failure
+    confirmed.pop(identity, None)
 
 
 def recipients(db, event, role):
@@ -99,14 +137,8 @@ def deliver(db, domain, key):
     attempt = event["attempt_count"]
     status, error = "SENT", None
     try:
-        source, routes = ROUTES[domain]
-        kind = event["event_type"]
-        targets = recipients(db, event, routes[kind])
-        for employee in targets:
-            payload = dict(eventId=event["event_id"], type=kind, recipientEmployeeNumber=employee,
-                           sourceType=source, sourceId=event["source_id"],
-                           occurredAt=event["occurred_at"].isoformat())
-            publish(domain, key, payload)
+        targets = recipients(db, event, ROUTES[domain][1][event["event_type"]])
+        send_group(domain, key, event, targets)
     except Exception as failure:
         status = "FAILED" if attempt >= 10 else "RETRY"
         error = type(failure).__name__ + str(getattr(failure, "code", ""))
