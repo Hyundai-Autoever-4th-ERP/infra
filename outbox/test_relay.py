@@ -63,6 +63,16 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual(self.db.execute.call_args.args[1][0], "SENT")
 
     @patch("relay.HTTPConnection")
+    def test_preserves_failure_status_even_when_body_is_not_json(self, opener):
+        response = opener.return_value.getresponse.return_value.__enter__.return_value
+        response.status = 403
+        response.read.return_value = b"Forbidden"
+        with self.assertRaises(relay.HTTPError) as failure:
+            relay.publish("sales", b"test", {"eventId": "id"})
+        self.assertEqual(failure.exception.code, 403)
+        opener.return_value.close.assert_called_once()
+
+    @patch("relay.HTTPConnection")
     def test_reuses_connection_until_response_is_lost(self, opener):
         conn = opener.return_value
         response = conn.getresponse.return_value.__enter__.return_value
