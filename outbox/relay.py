@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import time
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
@@ -71,9 +72,11 @@ def publish(domain, key, payload):
         conn.request("POST", "/internal/notifications/events", json.dumps(payload).encode(),
                      {"Content-Type": "application/json", "Authorization": "Bearer " + token(domain, key)})
         with conn.getresponse() as response:
+            if response.status != 202:
+                raise HTTPError("/internal/notifications/events", response.status, "Unexpected status", None, None)
             result = json.load(response)
             receipt = result.get("data") or {}
-            if (response.status != 202 or result.get("success") is not True
+            if (result.get("success") is not True
                     or receipt.get("accepted") is not True or receipt.get("eventId") != payload["eventId"]):
                 raise ValueError("Invalid receipt")
     except Exception:
