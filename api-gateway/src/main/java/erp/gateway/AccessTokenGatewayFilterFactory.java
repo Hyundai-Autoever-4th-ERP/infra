@@ -22,6 +22,7 @@ import reactor.core.publisher.Mono;
 @Component
 public class AccessTokenGatewayFilterFactory extends AbstractGatewayFilterFactory<Object> {
     private static final Logger log = LoggerFactory.getLogger(AccessTokenGatewayFilterFactory.class);
+    static final String STREAM_SUBJECT = AccessTokenGatewayFilterFactory.class.getName() + ".streamSubject";
     private static final String PREFIX = "Bearer ";
 
     // #52 수정: 거부 응답을 401 하나에서 401·403·503 세 가지로 확장
@@ -72,7 +73,10 @@ public class AccessTokenGatewayFilterFactory extends AbstractGatewayFilterFactor
                     })
                     .flatMap(rejection -> rejection
                             .map(r -> reject(exchange, r))
-                            .orElseGet(() -> chain.filter(exchange)));
+                            .orElseGet(() -> {
+                                exchange.getAttributes().put(STREAM_SUBJECT, claims.getSubject());
+                                return chain.filter(exchange);
+                            }));
         };
     }
 

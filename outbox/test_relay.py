@@ -7,6 +7,8 @@ import relay
 
 class DeliveryTest(unittest.TestCase):
     def setUp(self):
+        relay.connections.http = None
+        self.addCleanup(setattr, relay.connections, "http", None)
         self.db = Mock()
         self.event = dict(event_type="SO_APPROVED", event_id="SO_APPROVED:SO-1",
                           source_id="SO-1", recipient="B001", recipients=None,
@@ -44,9 +46,40 @@ class DeliveryTest(unittest.TestCase):
         publish.assert_not_called()
         self.assertIn("attempt_count=%s", self.db.execute.call_args.args[0])
 
-    @patch("relay.build_opener")
+    @patch("relay.publish")
+    def test_retry_only_unconfirmed(self, publish):
+        self.event.update(recipients=["A", "B", "C"])
+        def send(domain, key, payload):
+            if payload["recipientEmployeeNumber"] == "B":
+                raise TimeoutError()
+        publish.side_effect = send
+        relay.deliver(self.db, "sales", b"secret")
+        self.assertEqual(self.db.execute.call_args.args[1][0], "RETRY")
+        publish.reset_mock(side_effect=True)
+        self.event.update(attempt_count=2)
+        relay.deliver(self.db, "sales", b"secret")
+        publish.assert_called_once()
+        self.assertEqual(publish.call_args.args[2]["recipientEmployeeNumber"], "B")
+        self.assertEqual(self.db.execute.call_args.args[1][0], "SENT")
+
+    @patch("relay.HTTPConnection")
+    def test_reuses_connection_until_response_is_lost(self, opener):
+        conn = opener.return_value
+        response = conn.getresponse.return_value.__enter__.return_value
+        response.status = 202
+        response.read.return_value = b'{"success":true,"data":{"eventId":"id","accepted":true}}'
+        for _ in range(2):
+            relay.publish("sales", b"test", {"eventId": "id"})
+        self.assertEqual(opener.call_count, 1)
+        conn.getresponse.side_effect = TimeoutError()
+        with self.assertRaises(TimeoutError):
+            relay.publish("sales", b"test", {"eventId": "id"})
+        conn.close.assert_called_once()
+        self.assertIsNone(relay.connections.http)
+
+    @patch("relay.HTTPConnection")
     def test_requires_accepted_matching_receipt(self, opener):
-        response = opener.return_value.open.return_value.__enter__.return_value
+        response = opener.return_value.getresponse.return_value.__enter__.return_value
         response.status = 202
         response.read.return_value = b'{"success":true,"data":{"eventId":"other","accepted":true}}'
         with self.assertRaises(ValueError):

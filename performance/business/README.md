@@ -60,3 +60,11 @@ venv/bin/python "$P/report.py" "$run" > result.json
 docker stop erp250-grafana erp250-prom
 docker compose -p erp250 -f compose.json stop
 ```
+
+## 부품 검색 10만 건 실험
+
+별도 로컬 테스트 DB에만 `items.sql`을 적용한다. 이 스크립트는 기존 테스트용 부품에 BENCH 품번 10만 건을 더한다. 로컬 테스트 HTTPS 서버가 준비되면 실행 디렉터리에 `items.js`를 복사하고 `k6 run --summary-export=plain.json items.js`를 실행한다. ERP 계정 250명으로 로그인한 뒤 각자 3회 요청한다. 첫 요청은 1초에 걸쳐 분산한다. 1번 계정은 단가를 변경하고 나머지는 품번·이름 검색, 분류와 활성 필터, 501번째 페이지를 조회한다. HTTP 상태와 품번, 전체 건수, 단가를 함께 검사한다.
+
+Item의 `db/search-indexes.sql`을 부품 DB에 적용한 뒤 Item을 재시작한다. 인덱스 유무는 기동 시 확인한다. 두 조건 모두 예열한 후 같은 스크립트로 비교한다. 연결 오류나 정지 계정이 포함된 회차는 별도 기록한다. 제조사·차종은 현재 목록 API의 검색 조건이 아니며 정렬은 SKU 오름차순이다.
+
+기존 250명 혼합 시험은 이전과 비교하기 위해 `keyword=LT`를 유지한다. Item이 인식하는 검색 인자는 `q`이므로 혼합 시험은 기본 목록 조회로 집계한다. 부분 검색 성능은 위 실험에서만 판정한다.
