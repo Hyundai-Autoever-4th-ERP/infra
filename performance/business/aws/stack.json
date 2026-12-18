@@ -1,0 +1,345 @@
+{
+  "Parameters": {
+    "Password": {
+      "Type": "String",
+      "NoEcho": true
+    },
+    "SSHKey": {
+      "Type": "AWS::EC2::KeyPair::KeyName"
+    },
+    "UbuntuImage": {
+      "Type": "AWS::EC2::Image::Id"
+    },
+    "OperatorCIDR": {
+      "Type": "String",
+      "AllowedPattern": "(\\d{1,3}\\.){3}\\d{1,3}/32"
+    },
+    "DBName": {
+      "Type": "String",
+      "AllowedPattern": "erp250-lab-[a-z0-9]+"
+    }
+  },
+  "Resources": {
+    "Net": {
+      "Type": "AWS::EC2::VPC",
+      "Properties": {
+        "CidrBlock": "10.83.0.0/16",
+        "EnableDnsHostnames": true,
+        "EnableDnsSupport": true
+      }
+    },
+    "IG": {
+      "Type": "AWS::EC2::InternetGateway",
+      "Properties": {}
+    },
+    "Attached": {
+      "Type": "AWS::EC2::VPCGatewayAttachment",
+      "Properties": {
+        "InternetGatewayId": {
+          "Ref": "IG"
+        },
+        "VpcId": {
+          "Ref": "Net"
+        }
+      }
+    },
+    "RT": {
+      "Type": "AWS::EC2::RouteTable",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Net"
+        }
+      }
+    },
+    "Route": {
+      "Type": "AWS::EC2::Route",
+      "Properties": {
+        "RouteTableId": {
+          "Ref": "RT"
+        },
+        "GatewayId": {
+          "Ref": "IG"
+        },
+        "DestinationCidrBlock": "0.0.0.0/0"
+      },
+      "DependsOn": "Attached"
+    },
+    "Sub0": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Net"
+        },
+        "CidrBlock": "10.83.0.0/24",
+        "AvailabilityZone": "ap-northeast-2a",
+        "MapPublicIpOnLaunch": true
+      }
+    },
+    "Sub1": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Net"
+        },
+        "CidrBlock": "10.83.1.0/24",
+        "AvailabilityZone": "ap-northeast-2a",
+        "MapPublicIpOnLaunch": false
+      }
+    },
+    "Sub2": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Net"
+        },
+        "CidrBlock": "10.83.2.0/24",
+        "AvailabilityZone": "ap-northeast-2c",
+        "MapPublicIpOnLaunch": false
+      }
+    },
+    "Assoc": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "SubnetId": {
+          "Ref": "Sub0"
+        },
+        "RouteTableId": {
+          "Ref": "RT"
+        }
+      }
+    },
+    "ClientSG": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "ClientSG",
+        "VpcId": {
+          "Ref": "Net"
+        },
+        "SecurityGroupIngress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 22,
+            "ToPort": 22,
+            "CidrIp": {
+              "Ref": "OperatorCIDR"
+            }
+          }
+        ]
+      }
+    },
+    "AppSG": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "AppSG",
+        "VpcId": {
+          "Ref": "Net"
+        },
+        "SecurityGroupIngress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 22,
+            "ToPort": 22,
+            "CidrIp": {
+              "Ref": "OperatorCIDR"
+            }
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 18443,
+            "ToPort": 18443,
+            "SourceSecurityGroupId": {
+              "Ref": "ClientSG"
+            }
+          }
+        ]
+      }
+    },
+    "DBSG": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "DBSG",
+        "VpcId": {
+          "Ref": "Net"
+        },
+        "SecurityGroupIngress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 5432,
+            "ToPort": 5432,
+            "SourceSecurityGroupId": {
+              "Ref": "ClientSG"
+            }
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 5432,
+            "ToPort": 5432,
+            "SourceSecurityGroupId": {
+              "Ref": "AppSG"
+            }
+          }
+        ]
+      }
+    },
+    "Group": {
+      "Type": "AWS::RDS::DBSubnetGroup",
+      "Properties": {
+        "DBSubnetGroupDescription": "erp250",
+        "SubnetIds": [
+          {
+            "Ref": "Sub1"
+          },
+          {
+            "Ref": "Sub2"
+          }
+        ]
+      }
+    },
+    "DB": {
+      "Type": "AWS::RDS::DBInstance",
+      "Properties": {
+        "DBInstanceIdentifier": {
+          "Ref": "DBName"
+        },
+        "Engine": "postgres",
+        "EngineVersion": "17.12",
+        "DBInstanceClass": "db.t4g.micro",
+        "MasterUsername": "postgres",
+        "MasterUserPassword": {
+          "Ref": "Password"
+        },
+        "DBSubnetGroupName": {
+          "Ref": "Group"
+        },
+        "VPCSecurityGroups": [
+          {
+            "Ref": "DBSG"
+          }
+        ],
+        "PubliclyAccessible": false,
+        "StorageEncrypted": true,
+        "AllocatedStorage": "20",
+        "StorageType": "gp3",
+        "BackupRetentionPeriod": 0,
+        "MultiAZ": false
+      },
+      "DeletionPolicy": "Delete"
+    },
+    "App": {
+      "Type": "AWS::EC2::Instance",
+      "Properties": {
+        "ImageId": {
+          "Ref": "UbuntuImage"
+        },
+        "InstanceType": "m7i-flex.large",
+        "KeyName": {
+          "Ref": "SSHKey"
+        },
+        "SecurityGroupIds": [
+          {
+            "Ref": "AppSG"
+          }
+        ],
+        "SubnetId": {
+          "Ref": "Sub0"
+        },
+        "InstanceInitiatedShutdownBehavior": "terminate",
+        "UserData": {
+          "Fn::Base64": "#!/bin/bash\nshutdown -h +100\nexport DEBIAN_FRONTEND=noninteractive\napt-get update -qq && apt-get install -y docker.io docker-compose-v2 postgresql-client && touch /tmp/ok\n"
+        },
+        "MetadataOptions": {
+          "HttpTokens": "required"
+        },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "erp250-App"
+          }
+        ]
+      },
+      "DependsOn": [
+        "Route",
+        "Assoc"
+      ]
+    },
+    "Client": {
+      "Type": "AWS::EC2::Instance",
+      "Properties": {
+        "ImageId": {
+          "Ref": "UbuntuImage"
+        },
+        "InstanceType": "m7i-flex.large",
+        "KeyName": {
+          "Ref": "SSHKey"
+        },
+        "SecurityGroupIds": [
+          {
+            "Ref": "ClientSG"
+          }
+        ],
+        "SubnetId": {
+          "Ref": "Sub0"
+        },
+        "InstanceInitiatedShutdownBehavior": "terminate",
+        "UserData": {
+          "Fn::Base64": "#!/bin/bash\nshutdown -h +100\nexport DEBIAN_FRONTEND=noninteractive\napt-get update -qq && apt-get install -y python3-venv postgresql-client unzip && touch /tmp/ok\n"
+        },
+        "MetadataOptions": {
+          "HttpTokens": "required"
+        },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "erp250-Client"
+          }
+        ]
+      },
+      "DependsOn": [
+        "Route",
+        "Assoc"
+      ]
+    }
+  },
+  "Outputs": {
+    "DB": {
+      "Value": {
+        "Fn::GetAtt": [
+          "DB",
+          "Endpoint.Address"
+        ]
+      }
+    },
+    "App": {
+      "Value": {
+        "Fn::GetAtt": [
+          "App",
+          "PublicIp"
+        ]
+      }
+    },
+    "AppPrivate": {
+      "Value": {
+        "Fn::GetAtt": [
+          "App",
+          "PrivateIp"
+        ]
+      }
+    },
+    "Client": {
+      "Value": {
+        "Fn::GetAtt": [
+          "Client",
+          "PublicIp"
+        ]
+      }
+    },
+    "ClientPrivate": {
+      "Value": {
+        "Fn::GetAtt": [
+          "Client",
+          "PrivateIp"
+        ]
+      }
+    }
+  }
+}
