@@ -61,6 +61,13 @@
       "url": "/d/erp-outbox",
       "keepTime": true,
       "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "알림 지연",
+      "url": "/d/erp-delivery",
+      "keepTime": true,
+      "targetBlank": false
     }
   ],
   "panels": [

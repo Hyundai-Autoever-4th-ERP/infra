@@ -62,6 +62,13 @@
       "url": "/d/erp-outbox",
       "keepTime": true,
       "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "API 성능",
+      "url": "/d/erp-api",
+      "keepTime": true,
+      "targetBlank": false
     }
   ],
   "panels": [

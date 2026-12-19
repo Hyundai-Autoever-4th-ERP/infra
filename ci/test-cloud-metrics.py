@@ -44,7 +44,8 @@ class Collectors(unittest.TestCase):
 
     def test_dashboard_navigation(self):
         dashboards = [json.loads(f.read_text()) for f in (source / "dashboards").glob("*.json")]
-        self.assertEqual(len(dashboards), 8)
+        self.assertEqual(len(dashboards), 9)
+        self.assertIn("erp-delivery", {d["uid"] for d in dashboards})
         paths = {"/d/" + d["uid"] for d in dashboards}
         for d in dashboards:
             self.assertEqual({link["url"] for link in d["links"]}, paths - {"/d/" + d["uid"]})
