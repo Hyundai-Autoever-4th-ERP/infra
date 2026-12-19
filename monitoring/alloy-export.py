@@ -20,7 +20,8 @@ TRACE = re.compile(
     r"\bRequestTraceFilter\s*:\s*requestId=(?P<requestId>[0-9a-f]{32}) "
     r"method=(?P<method>GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) "
     r"route=(?P<route>auth-public|unmatched|(?:auth|item|inventory|procurement|sales|notification)(?:-docs|-health)?) "
-    r"status=(?P<status>[1-5][0-9]{2}) durationMs=(?P<durationMs>[0-9]{1,12})$"
+    r"status=(?P<status>[1-5][0-9]{2}) durationMs=(?P<durationMs>[0-9]{1,12})"
+    r"(?: authUs=[0-9]{1,15} upstreamUs=(?:-1|[0-9]{1,15}))?$"
 )
 LEVEL = re.compile(r"^\S+\s+(WARN|ERROR|FATAL)\s+[0-9]+\s+---\s+")
 CAUSE = re.compile(

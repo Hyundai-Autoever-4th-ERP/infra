@@ -27,7 +27,7 @@ logs)
   stamp=$(date -u +%Y-%m-%dT%H:%M:%S.123456789Z)
   case "$*" in
   *gateway-green-1)
-    msg="$stamp 2026-12-12T00:02:03Z  INFO 1 --- [gw] e.g.RequestTraceFilter : requestId=0123456789abcdef0123456789abcdef method=GET route=item status=503 durationMs=42"
+    msg="$stamp 2026-12-12T00:02:03Z  INFO 1 --- [gw] e.g.RequestTraceFilter : requestId=0123456789abcdef0123456789abcdef method=GET route=item status=503 durationMs=42 authUs=700 upstreamUs=41000"
     echo "$msg"
     echo "$msg SECRET"
     echo "$msg" | sed 's/route=item/route=SECRET/'
