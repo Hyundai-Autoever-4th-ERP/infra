@@ -2,8 +2,8 @@
 set -eu
 cd "$(dirname "$0")/../monitoring"
 export GRAFANA_PASSWORD_FILE=/dev/null
-export INVENTORY_DB_URL=test PROCUREMENT_DB_URL=test NOTIFICATION_DB_URL=test
-export INVENTORY_DB_PASSWORD=test PROCUREMENT_DB_PASSWORD=test NOTIFICATION_DB_PASSWORD=test
+export SALES_DB_URL=test INVENTORY_DB_URL=test PROCUREMENT_DB_URL=test NOTIFICATION_DB_URL=test
+export SALES_DB_PASSWORD=test INVENTORY_DB_PASSWORD=test PROCUREMENT_DB_PASSWORD=test NOTIFICATION_DB_PASSWORD=test
 for script in activate.sh cloud-install.sh collect-outbox.sh prepare-alerting.sh verify.sh; do sh -n "$script"; done
 docker compose config --quiet
 prom=$(docker compose config --images | grep '^prom/prometheus:')
