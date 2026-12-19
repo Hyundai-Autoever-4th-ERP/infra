@@ -43,6 +43,7 @@ for f in [
     "collect.py",
     "run.py",
     "business.js",
+    "search.js",
     "report.py",
     "number_race.py",
 ]:

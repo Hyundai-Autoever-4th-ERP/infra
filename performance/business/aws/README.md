@@ -12,7 +12,7 @@
 
 각 호스트의 작업 위치는 `/home/ubuntu`다. 두 호스트에서 초기 패키지 설치 완료 표시인 `/tmp/ok`를 확인한다.
 
-- **Client** — `requirements.txt`와 `client.sh`를 보내 ubuntu로 `bash client.sh`를 실행한다. 생성한 Python·JS 파일과 .pgpass(권한 600), init.sql, 테스트 직원용 password, 인증서 공개 부분, `remote-run.sh`를 전송한다. 새 DB인지 확인한 뒤 `PGSSLMODE=require psql -h "$DB" -U postgres -v ON_ERROR_STOP=1 -f init.sql`로 한 번만 초기화한다.
+- **Client** — `requirements.txt`와 `client.sh`를 보내 ubuntu로 `bash client.sh`를 실행한다. 생성한 Python·JS 파일과 .pgpass(권한 600), init.sql, 테스트 직원용 password, 인증서 공개 부분, `remote-run.sh`와 `db-profile.sql`을 전송한다. 새 DB인지 확인한 뒤 `PGSSLMODE=require psql -h "$DB" -U postgres -v ON_ERROR_STOP=1 -f init.sql`로 한 번만 초기화한다.
 - **App** — JAR 7개, web, outbox, nginx.conf, 변환한 compose.json, cert, app.sh를 보낸다. metrics.sh는 로컬 PostgreSQL 컨테이너 확인 줄만 제외한다. `sudo docker build -t erp250-relay outbox` 후 `sudo systemd-run --unit=erpstack bash /home/ubuntu/app.sh`를 실행한다. 기동 로그와 디스크 잔량을 확인한다.
 - **사전 검증** — Client에서 `venv/bin/python races.py`를 실행하고 Chrome 실행 경로를 remote-run.sh와 같이 설정해 `venv/bin/python run.py --smoke`로 주문번호와 화면을 대조한다. 재고 불일치나 외부 수신자가 있으면 중단한다.
 - **본 실행** — Client에서 `sudo systemd-run --unit=erp250 --uid=ubuntu -p LimitNOFILE=8192 bash /home/ubuntu/remote-run.sh`를 실행한다. `journalctl -u erp250`과 complete 파일에서 종료 코드를 확인한다. 99는 업무 오류가 기준을 넘은 경우다. 종료 후 20초 시점의 DB와 시작 기록을 비교한다.
@@ -35,3 +35,10 @@ SSH 터널을 연결하고 테스트용 Grafana 암호를 실행 디렉터리의
 python3 "$P/grafana.py" "$START_MS" "$END_MS" api.png
 python3 "$P/grafana.py" "$START_MS" "$END_MS" delivery.png delivery
 ```
+
+## 지연 원인 확인
+
+- 혼합 시험 전에 테스트 RDS가 `pg_stat_statements`를 로드하는지 확인한다. 전용 DB에서만 확장을 설치한다. Client의 `queries-before.psv`와 `queries-after.psv`에서 DB와 쿼리 ID가 같은 행을 찾는다. 누적 실행 시간의 증가량을 호출 수 증가량으로 나누면 이번 실행의 평균이다. SQL 원문은 저장하지 않는다. `resources.log`의 잠금 대기는 2초 표본이므로 짧은 대기는 빠질 수 있다.
+- App의 `cpu.log`는 cgroup v2의 컨테이너별 누적 CPU 사용 시간과 제한 횟수를 담는다. 같은 컨테이너 ID에서만 차이를 구한다. JVM은 Prometheus의 `increase(jvm_gc_pause_seconds_sum[10m])`으로 GC 중단 시간을 확인한다.
+- Gateway의 `erp_gateway_stage_seconds`는 인증에 성공한 요청의 JWT·Redis 검사, 전달 전 라우팅, 전달 직전부터 응답 커밋까지 걸린 시간을 구분한다. 마지막 구간은 네트워크도 포함한다. 단계별 p95를 더해 전체 p95로 해석할 수 없다.
+- 본 실행 기록을 저장한 뒤 Client에서 `SSL_CERT_FILE=$PWD/cert/server.pem ./k6-*/k6 run --summary-export=search.json search.js`와 `venv/bin/python number_race.py`를 실행한다. 동시 등록은 두 요청의 실행 시간이 겹치고, 둘 다 201을 반환하며 발급 번호가 모두 달라야 통과한다.

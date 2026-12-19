@@ -32,7 +32,16 @@ def pair(purchase, attempt):
 if __name__ == "__main__":
     for actor in [11, 12, 51, 52]:
         login(actor)
+    seen = set()
     with Path("number-race.jsonl").open("x") as out:
         for po in [False, True]:
             for attempt in range(1, 6):
-                print(json.dumps(pair(po, attempt)), file=out, flush=True)
+                result = pair(po, attempt)
+                print(json.dumps(result), file=out, flush=True)
+                if result["overlap_ns"] <= 0:
+                    raise RuntimeError("requests did not overlap")
+                for response in result["responses"]:
+                    number = response["number"]
+                    if response["http"] != 201 or not number or number in seen:
+                        raise RuntimeError("order number allocation failed")
+                    seen.add(number)

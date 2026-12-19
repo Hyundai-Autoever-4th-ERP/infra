@@ -20,6 +20,7 @@ import reactor.core.publisher.Mono;
 class RequestTraceFilter implements WebFilter {
     private static final Logger log = LoggerFactory.getLogger(RequestTraceFilter.class);
     private static final String REQUEST_ID = "X-Request-Id";
+    static final String AUTH_NS = RequestTraceFilter.class.getName() + ".auth";
     private final MeterRegistry registry;
 
     RequestTraceFilter(MeterRegistry registry) {
@@ -58,10 +59,26 @@ class RequestTraceFilter implements WebFilter {
             // Route IDs are bounded. Never use the URL, employee number or request ID as a metric label.
             registry.timer("erp.gateway.response", "route", name, "status", Integer.toString(status))
                     .record(elapsed, TimeUnit.NANOSECONDS);
-            log.info("requestId={} method={} route={} status={} durationMs={}",
-                    id, request.getMethod(), name, status, TimeUnit.NANOSECONDS.toMillis(elapsed));
+            Long dispatched = traced.getAttribute(DispatchTimingFilter.START);
+            long auth = traced.getAttributeOrDefault(AUTH_NS, 0L);
+            if (dispatched != null) {
+                // 응답 커밋까지만 측정한다. SSE 연결 유지 시간은 포함하지 않는다.
+                if (auth > 0) {
+                    stage(name, "authentication", auth);
+                }
+                stage(name, "routing", dispatched - start - auth);
+                stage(name, "upstream", start + elapsed - dispatched);
+            }
+            log.info("requestId={} method={} route={} status={} durationMs={} authUs={} upstreamUs={}",
+                    id, request.getMethod(), name, status, TimeUnit.NANOSECONDS.toMillis(elapsed),
+                    auth / 1000, dispatched == null ? -1 : (start + elapsed - dispatched) / 1000);
             return Mono.empty();
         });
         return chain.filter(traced);
+    }
+
+    private void stage(String route, String phase, long nanos) {
+        registry.timer("erp.gateway.stage", "route", route, "phase", phase)
+                .record(nanos, TimeUnit.NANOSECONDS);
     }
 }

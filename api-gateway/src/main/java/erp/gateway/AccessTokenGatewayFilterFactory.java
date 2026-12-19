@@ -51,6 +51,7 @@ public class AccessTokenGatewayFilterFactory extends AbstractGatewayFilterFactor
     @Override
     public GatewayFilter apply(Object config) {
         return (exchange, chain) -> {
+            long authStart = System.nanoTime();
             var headers = exchange.getRequest().getHeaders().get(HttpHeaders.AUTHORIZATION);
             // #52 수정: isValid()의 true/false 대신 검증된 Claims를 받아 사번(sub)을 꺼낸다
             Claims claims = headers != null && headers.size() == 1 ? verify(headers.getFirst()) : null;
@@ -74,6 +75,7 @@ public class AccessTokenGatewayFilterFactory extends AbstractGatewayFilterFactor
                     .flatMap(rejection -> rejection
                             .map(r -> reject(exchange, r))
                             .orElseGet(() -> {
+                                exchange.getAttributes().put(RequestTraceFilter.AUTH_NS, System.nanoTime() - authStart);
                                 exchange.getAttributes().put(STREAM_SUBJECT, claims.getSubject());
                                 return chain.filter(exchange);
                             }));
