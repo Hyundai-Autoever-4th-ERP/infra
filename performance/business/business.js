@@ -72,6 +72,7 @@ function api(path, body) {
   send("/event", {
     id,
     path: path.split("?")[0],
+    method: body ? "POST" : "GET",
     ms: r.timings.duration,
     status: r.status,
     error: data.error?.code || (!ok ? "unexpected" : null),
@@ -184,7 +185,7 @@ export default function () {
     } else {
       if (!inflight && ((count + id) % 32 === 0 || (quick && count === 1)))
         inflight = order(false);
-      else if (count % 2) api("items?keyword=LT");
+      else if (count % 2) api("items");
       else api("sales-orders?size=10");
     }
   } catch (e) {

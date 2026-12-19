@@ -11,6 +11,8 @@ cfg = json.loads(p.read_text())
 assert cfg["name"] == "erp250"
 key = secrets.token_hex(32)
 Path("metrics-token").write_text(key)
+gateway = cfg["services"]["gateway"]["environment"]
+gateway["SPRING_APPLICATION_JSON"] = json.dumps({"management.metrics.distribution.percentiles-histogram.erp.gateway.stage": True})
 for name in ("erp-item", "erp-notification"):
     cfg["services"][name]["environment"].update(
         ERP_METRICS_KEY=key,

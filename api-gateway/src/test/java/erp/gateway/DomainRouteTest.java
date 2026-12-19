@@ -48,6 +48,9 @@ class DomainRouteTest {
 
     // #52 추가: 테스트에는 실제 Redis가 없으므로 Mock으로 대체한다
     // (Dockerfile 빌드 안의 check 단계에도 Redis가 없다)
+    @org.springframework.beans.factory.annotation.Autowired
+    io.micrometer.core.instrument.MeterRegistry meters;
+
     @MockitoBean
     ReactiveStringRedisTemplate redis;
 
@@ -196,6 +199,9 @@ class DomainRouteTest {
                 .build(), HttpResponse.BodyHandlers.ofString());
         assertEquals(200, result.statusCode());
         assertEquals(domain + " " + path.replaceFirst("^/api/", "/api/v1/"), result.body());
+        for (String phase : List.of("authentication", "routing", "upstream")) {
+            assertTrue(meters.get("erp.gateway.stage").tag("phase", phase).timer().count() > 0);
+        }
         when(redis.hasKey("blocked:A001")).thenReturn(Mono.just(true));
         assertEquals(403, client.send(request.build(), HttpResponse.BodyHandlers.ofString()).statusCode());
     }

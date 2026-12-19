@@ -125,7 +125,7 @@ async def handle(r):
 
 
 async def screen(browser, i):
-    ctx = await browser.new_context(ignore_https_errors=True)
+    ctx = await browser.new_context(ignore_https_errors=True, timezone_id="Asia/Seoul")
     page = await ctx.new_page()
     page.set_default_timeout(12000)
     await page.route(

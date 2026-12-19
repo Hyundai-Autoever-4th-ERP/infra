@@ -72,6 +72,8 @@ def request(i, path, body=None, gate=None):
             start=start,
             end=end,
             http=r.status_code,
+            number=(payload.get("data") or {}).get("soNumber") or (payload.get("data") or {}).get("poNumber")
+            if path in ("purchase-orders", "sales-orders") else None,
             error=(payload.get("error") or {}).get("code"),
             rid=r.headers.get("X-Request-Id"),
         )

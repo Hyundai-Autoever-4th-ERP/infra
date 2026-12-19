@@ -9,18 +9,24 @@ test -x "$CHROME_BIN"
 export PGHOST=$(cut -d: -f1 .pgpass)
 [[ $PGHOST == erp250-lab-*.rds.amazonaws.com ]] || exit 2
 export PGSSLMODE=require
+profile() {
+    psql -XAt -v ON_ERROR_STOP=1 -U postgres inventory_db -f db-profile.sql > "queries-$1.psv"
+}
+psql -X -v ON_ERROR_STOP=1 -U postgres inventory_db -c 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements'
+profile before
 venv/bin/python collect.py before.json
 (
     while true; do
         date +%s
         psql -XAt -U postgres inventory_db -c "select datname,state,count(*),count(*) filter(where wait_event_type='Lock') from pg_stat_activity where backend_type='client backend' group by 1,2;"
-        sleep 10
+        sleep 2
     done
 ) >resources.log 2>&1 &
 sampler=$!
 trap 'kill "$sampler" 2>/dev/null || true' EXIT
 code=0
 venv/bin/python -u run.py || code=$?
+profile after
 venv/bin/python collect.py after.json
 sleep 20
 venv/bin/python collect.py settled.json
