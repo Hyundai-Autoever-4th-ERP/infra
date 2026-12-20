@@ -42,3 +42,19 @@ python3 "$P/grafana.py" "$START_MS" "$END_MS" delivery.png delivery
 - App의 `cpu.log`는 cgroup v2의 컨테이너별 누적 CPU 사용 시간과 제한 횟수를 담는다. 같은 컨테이너 ID에서만 차이를 구한다. JVM은 Prometheus의 `increase(jvm_gc_pause_seconds_sum[10m])`으로 GC 중단 시간을 확인한다.
 - Gateway의 `erp_gateway_stage_seconds`는 인증에 성공한 요청의 JWT·Redis 검사, 전달 전 라우팅, 전달 직전부터 응답 커밋까지 걸린 시간을 구분한다. 마지막 구간은 네트워크도 포함한다. 단계별 p95를 더해 전체 p95로 해석할 수 없다.
 - 본 실행 기록을 저장한 뒤 Client에서 `SSL_CERT_FILE=$PWD/cert/server.pem ./k6-*/k6 run --summary-export=search.json search.js`와 `venv/bin/python number_race.py`를 실행한다. 동시 등록은 두 요청의 실행 시간이 겹치고, 둘 다 201을 반환하며 발급 번호가 모두 달라야 통과한다.
+
+## 첫 화면과 매분 첫 1초 비교
+
+전용 Client에서만 실행한다. 각 회차 전에 같은 DB 초기 상태를 복원하고 앱을 재시작한다. 준비가 끝나면 Client의 실행 디렉터리에서 아래 세 조건 중 하나만 실행하고 기존 250명 시나리오를 시작한다. 세 조건 모두 테스트 직원으로 로그인한다.
+
+| 명령 | 로그인 후 부품 조회 |
+|---|---|
+| `venv/bin/python preflight_items.py cold` | 없음 |
+| `venv/bin/python preflight_items.py one` | 1건 |
+| `venv/bin/python preflight_items.py page` | 1건, 이어서 20건 |
+
+`preflight_items.py`는 주소가 변환된 `races.py`와 같은 곳에 둔다. 시험에서는 Gateway를 경유한다. 개발 배포에서는 라우터에서 전환 전 후보 슬롯으로 직접 요청한다.
+
+- 매 회차 시작 직전 전용 Client에서 `PGHOST`를 테스트 RDS 주소로 지정하고 `venv/bin/python wait_probe.py > waits.jsonl`을 별도 프로세스로 실행한다. psycopg 3과 권한 600의 .pgpass가 필요하다. 시험 종료 시 프로세스를 정리한다. 매분 59초부터 다음 분 3초 전까지 0.1초, 나머지는 1초 간격이므로 표본 수를 그대로 비교하지 않는다.
+- 각 회차에 `result.json`, `run-*/events.jsonl`, `waits.jsonl`, 해당 기동 이후 요청 로그인 `gateway.gz`와 `erp-item.gz`를 모은다. `python3 analyze_start.py 회차디렉터리`로 첫 부품 화면과 서버 시간을 요청 ID로 연결한다. 브라우저의 requestOffsetMs는 문서 탐색 시작부터 API 요청까지, responseEndMs는 해당 요청 시작부터 응답 수신 완료까지다. 화면에는 표가 표시되는 시간도 포함된다.
+- 별도 비교에서는 업무 앱을 모두 멈추고 격리된 PostgreSQL과 RDS에 동시에 `psql -XAt -v ON_ERROR_STOP=1 -f clock_probe.sql`을 실행한다. 각각 인접한 DB 시각의 차이를 구하고 뒤 시각의 초 단위로 구분한다. 20ms 대기의 실제 간격을 재며 네트워크 왕복 시간은 포함하지 않는다.

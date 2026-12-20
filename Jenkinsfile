@@ -43,6 +43,7 @@ pipeline {
                         python -B ci/test-restore-check.py
                         python -B ci/test-restore-drill.py
                         python -B ci/test-business-probe.py
+                        python -B ci/test-item-warmup.py
                         python -B ci/test-stack-watch.py
                         python -B ci/test-redis-metrics.py
                         python -B ci/test-ecr-retention.py
