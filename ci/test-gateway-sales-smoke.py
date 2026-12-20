@@ -272,9 +272,14 @@ exec "$@"
         docker = root / "docker"
         docker.write_text(
             "#!/bin/sh\n"
-            "printf '%s\\n' \"$@\" | grep -Fxq 'http://item-blue:8082/api/v1/items?size=1' || exit 1\n"
+            "for url do :; done\n"
+            "case \"$url\" in\n"
+            "  'http://item-blue:8082/api/v1/items?size=1') body=$BODY ;;\n"
+            "  'http://item-blue:8082/api/v1/items?page=0&size=20') body=${WARM_BODY:?} ;;\n"
+            "  *) exit 1 ;;\n"
+            "esac\n"
             "cat > /dev/null\n"
-            "printf '%s\\n%s' \"$BODY\" \"$STATUS\"\n"
+            "printf '%s\\n%s' \"$body\" \"$STATUS\"\n"
         )
         docker.chmod(0o755)
         for mode in ("router", "caller"):
@@ -285,6 +290,10 @@ exec "$@"
                                ERP_SMOKE_BASE="http://127.0.0.1:%d" % self.server.server_port,
                                BODY=json.dumps({"data": page(), "success": success, "error": None}),
                                STATUS=status)
+                    if mode == "router":
+                        env["WARM_BODY"] = json.dumps({"data": dict(page(), size=20), "success": success, "error": None})
+                    else:
+                        env["WARM_BODY"] = ""
                     result = subprocess.run(
                         ["sh", str(self.script), "erp-item", "item-peer", "item-blue", mode, "other", "curl"],
                         env=env, capture_output=True, text=True,
