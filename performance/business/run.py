@@ -192,12 +192,27 @@ async def screen(browser, i):
                 "new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))"
             )
             first = await page.locator("tbody tr").first.inner_text()
+            elapsed = (time.monotonic() - t) * 1000
+            timing = res.request.timing
+            # Navigation and resource timings use the same browser clock. Never persist URLs.
+            navigation = await page.evaluate("""() => ({
+                origin: performance.timeOrigin,
+                domMs: performance.getEntriesByType('navigation')[0].domContentLoadedEventEnd,
+                assets: performance.getEntriesByType('resource')
+                    .filter(r => ['script', 'link', 'css'].includes(r.initiatorType))
+                    .reduce((n, r) => n + r.transferSize, 0)
+            })""")
             log(
                 kind="screen",
+                first=n == 0,
+                requestOffsetMs=timing["startTime"] - navigation["origin"],
+                responseEndMs=timing["responseEnd"],
+                domMs=navigation["domMs"],
+                assetBytes=navigation["assets"],
                 id=i,
                 path=path,
                 order=(re.findall(r"SO-\d+-\d+", first) or [None])[0],
-                ms=(time.monotonic() - t) * 1000,
+                ms=elapsed,
                 rid=res.headers.get("x-request-id"),
             )
         except Exception as e:

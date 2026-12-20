@@ -85,14 +85,14 @@ elif domain == "auth":
     if not rows or len(rows) > 20 or not all(user(row) for row in rows):
         sys.exit("auth: invalid first page of users")
 elif domain in ("item", "notification"):
-    # These probes request page zero with size one. Empty datasets are valid.
+    size = 20 if domain == "item" and sys.argv[3] == "warmup" else 1
     rows = data["content"]
     fields = ("page", "size", "totalElements", "totalPages")
     if any(type(data.get(field)) is not int or data[field] < 0 for field in fields):
         sys.exit(f"{domain}: invalid page metadata")
-    if (data["page"] != 0 or data["size"] != 1 or data["totalPages"] != data["totalElements"]
-            or len(rows) != min(1, data["totalElements"])):
-        sys.exit(f"{domain}: unexpected first page for size=1")
+    if (data["page"] != 0 or data["size"] != size or data["totalPages"] != (data["totalElements"] + size - 1) // size
+            or len(rows) != min(size, data["totalElements"])):
+        sys.exit(f"{domain}: unexpected first page for size={size}")
     for row in rows:
         if not isinstance(row, dict) or type(row.get("id")) is not int or row["id"] <= 0:
             sys.exit(f"{domain}: invalid row id")
@@ -249,7 +249,20 @@ if [ "${2:-}" = item-peer ]; then
     login
     case "$3" in item-blue|item-green|erp-item) ;; *) exit 2 ;; esac
     case "$4" in
-        router) docker exec -i "$5" curl -fsS --max-time 10 -w '\n%{http_code}' --header @- "http://$3:8082/api/v1/items?size=1" < "$auth_header" > "$tmp" ;;
+        router)
+            # Warm the candidate through the trusted router before switching traffic.
+            for query in 'size=1' 'page=0&size=20'; do
+                docker exec -i "$5" curl -fsS --max-time 10 -w '\n%{http_code}' --header @- \
+                    "http://$3:8082/api/v1/items?$query" < "$auth_header" > "$tmp"
+                require_200
+                if [ "$query" = 'size=1' ]; then
+                    validate_response item
+                else
+                    validate_response item warmup
+                fi
+            done
+            echo "item: candidate first page verified (size=20)"
+            exit 0 ;;
         caller) docker run --rm -i --network "container:$5" --entrypoint curl "$6" -fsS --max-time 10 -w '\n%{http_code}' --header @- "http://$3:8082/api/v1/items?size=1" < "$auth_header" > "$tmp" ;;
         *) exit 2 ;;
     esac
