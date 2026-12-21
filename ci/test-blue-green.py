@@ -12,6 +12,7 @@ import os
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -21,6 +22,7 @@ from pathlib import Path
 from unittest.mock import call, patch
 
 REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "deploy"))
 SPEC = importlib.util.spec_from_file_location("bluegreen", REPO / "deploy/blue-green.py")
 bg = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(bg)
@@ -43,9 +45,9 @@ class RecoveryTest(unittest.TestCase):
         failure = subprocess.CalledProcessError(6, "curl")
         good = "X-ERP-Item-Slot: green\n\n200"
         with patch.object(bg, "time"), patch.object(bg, "run", side_effect=[
-                failure, "X-ERP-Item-Slot: blue\n\n200", failure, good]) as run:
+                failure, "X-ERP-Item-Slot: blue\n\n200", failure, good, good, good]) as run:
             bg.wait_for_public_slot("http://test", "X-ERP-Item-Slot", "green")
-            self.assertEqual(run.call_count, 4)
+            self.assertEqual(run.call_count, 6)
         with patch.object(bg, "time"), patch.object(bg, "run", side_effect=failure) as run:
             with self.assertRaises(bg.PublicDNSUnavailable):
                 bg.wait_for_public_slot("http://test", "X-ERP-Item-Slot", "green")
@@ -104,10 +106,10 @@ class RecoveryTest(unittest.TestCase):
         ok = "X-ERP-Item-Slot: green\r\n\r\n200"
         for failure in (502, 503, 504):
             with self.subTest(status=failure), patch.object(bg, "time") as clock, patch.object(
-                    bg, "run", side_effect=[f"X-ERP-Item-Slot: green\n\n{failure}", ok]) as run:
+                    bg, "run", side_effect=[f"X-ERP-Item-Slot: green\n\n{failure}", ok, ok, ok]) as run:
                 bg.wait_for_public_slot("http://test/docs/item", "X-ERP-Item-Slot", "green")
-                self.assertEqual(run.call_count, 2)
-                clock.sleep.assert_called_once_with(1)
+                self.assertEqual(run.call_count, 4)
+                self.assertEqual(clock.sleep.call_args_list, [call(1), call(0.25), call(0.25)])
         with patch.object(bg, "run", return_value="X-ERP-Item-Slot: green\n\n401") as run:
             with self.assertRaisesRegex(RuntimeError, "HTTP 401"):
                 bg.wait_for_public_slot("http://test/docs/item", "X-ERP-Item-Slot", "green")
@@ -116,9 +118,83 @@ class RecoveryTest(unittest.TestCase):
     def test_public_slot_needs_the_expected_header_after_connection_recovers(self):
         with patch.object(bg, "time"), patch.object(bg, "run", side_effect=[
                 subprocess.CalledProcessError(7, "curl"), "X-ERP-Item-Slot: blue\n\n200",
-                "X-ERP-Item-Slot: green\n\n200"]) as run:
+            ] + ["X-ERP-Item-Slot: green\n\n200"] * 3) as run:
             bg.wait_for_public_slot("http://test/docs/item", "X-ERP-Item-Slot", "green")
+            self.assertEqual(run.call_count, 5)
+
+    def test_reload_settles_before_any_probe(self):
+        for service in bg.PREFIX:
+            with self.subTest(service=service), patch.object(bg, "write"), patch.object(bg, "run") as run, \
+                    patch.object(bg.time, "sleep") as sleep:
+                sleep.side_effect = lambda _: self.assertIn("reload", run.call_args.args)
+                bg.switch(service, "green")
+                sleep.assert_called_once_with(0.25)
+
+    def test_a_late_old_worker_resets_the_streak_before_login(self):
+        green = "X-ERP-Gateway-Slot: green\n\n200"
+        blue = "X-ERP-Gateway-Slot: blue\n\n200"
+        with patch.object(bg, "time") as clock, patch.object(bg, "run", side_effect=[
+                green, green, blue, green, green, green, None]) as run:
+            bg.probe("api-gateway", "green", True)
+            self.assertEqual(run.call_count, 7)
+            for request in run.call_args_list[:-1]:
+                self.assertEqual(request.args[0], "curl")
+                self.assertTrue(request.args[-1].endswith("/swagger-ui/index.html"))
+            self.assertEqual(run.call_args.args, ("./check-dev-api.sh", "api-gateway"))
+            self.assertEqual(run.call_args.kwargs["env"]["ERP_SMOKE_EXPECTED_SLOT"], "green")
+            self.assertEqual(clock.sleep.call_args_list, [call(0.25), call(0.25), call(1), call(0.25), call(0.25)])
+
+    def test_transient_errors_interrupt_a_good_streak(self):
+        ok = "X-ERP-Sales-Slot: blue\n\n200"
+        for error in ("HTTP/2 503\n\n503", subprocess.CalledProcessError(6, "curl"),
+                      subprocess.CalledProcessError(28, "curl")):
+            with self.subTest(error=error), patch.object(bg, "time"), patch.object(
+                    bg, "run", side_effect=[ok, ok, error, ok, ok, ok]) as run:
+                bg.wait_for_public_slot("https://test/docs/sales", "X-ERP-Sales-Slot", "blue")
+                self.assertEqual(run.call_count, 6)
+
+    def test_two_matches_at_the_deadline_do_not_allow_business_requests(self):
+        bad = "X-ERP-Item-Slot: blue\n\n200"
+        good = "X-ERP-Item-Slot: green\n\n200"
+        with patch.object(bg, "time"), patch.object(bg, "run", side_effect=[bad] * 13 + [good] * 2) as run:
+            with self.assertRaisesRegex(RuntimeError, "consecutive=2/3"):
+                bg.probe("erp-item", "green", True)
+            self.assertEqual(run.call_count, 15)
+
+    def test_public_check_uses_only_the_final_header_block(self):
+        first = "HTTP/1.1 100 Continue\r\nX-ERP-Item-Slot: blue\r\n\r\n"
+        good = first + "HTTP/2 200\r\nx-Erp-ITEM-slot:\tgreen \r\nX-ERP-Gateway-Slot: blue\r\n\r\n200"
+        with patch.object(bg, "time"), patch.object(bg, "run", return_value=good) as run:
+            bg.wait_for_public_slot("https://test/docs/item", "X-ERP-Item-Slot", "green")
             self.assertEqual(run.call_count, 3)
+        for values, actual in (([], "missing"), (["green", "blue"], "duplicate"),
+                               (["green", "green"], "duplicate"), (["green, blue"], "invalid"),
+                               (["green\r\n secret"], "invalid"), (["GREEN"], "invalid")):
+            headers = first + "HTTP/2 200\r\nSet-Cookie: secret\r\nX-Request-Id: " + "af" * 16 + "\r\n"
+            headers += "".join("X-ERP-Item-Slot: " + value + "\r\n" for value in values)
+            with self.subTest(values=values), patch.object(bg, "run", return_value=headers + "\r\n200") as run:
+                with self.assertRaises(RuntimeError) as caught:
+                    bg.wait_for_public_slot("https://test/docs/item?secret", "X-ERP-Item-Slot", "green")
+                message = str(caught.exception)
+                for field in ("method=GET", "path=/docs/item", "actual=" + actual,
+                              "count=" + str(len(values)), "requestId=" + "af" * 16):
+                    self.assertIn(field, message)
+                self.assertNotIn("secret", message)
+                run.assert_called_once()
+
+    def test_initial_readiness_precedes_public_checks_for_all_services(self):
+        with patch.object(bg, "readiness") as ready, patch.object(bg, "probe") as probe, \
+                patch.object(bg.time, "sleep") as sleep, patch.dict(os.environ, ERP_EXPECT_EMPTY_SALES="true"):
+            probe.side_effect = lambda *_: self.assertEqual(ready.call_count, 7)
+            bg.check_initial_slots()
+            sleep.assert_called_once_with(0.25)
+            self.assertEqual(ready.call_args_list, [call(s, "blue") for s in bg.PREFIX])
+            self.assertEqual(probe.call_args_list, [call(s, "blue", True, s == "erp-sales") for s in bg.PREFIX])
+            probe.reset_mock()
+            probe.side_effect = subprocess.CalledProcessError(1, "check-dev-api.sh")
+            with self.assertRaises(subprocess.CalledProcessError):
+                bg.check_initial_slots()
+            probe.assert_called_once()
 
     def test_interruption_and_stale_receipts(self):
         with tempfile.TemporaryDirectory() as root, patch.object(bg, "JOURNAL", Path(root) / "transition"):

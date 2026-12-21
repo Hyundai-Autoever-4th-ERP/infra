@@ -23,10 +23,14 @@ check_slot() {
     elif [ "$slot_domain" != "$domain" ]; then
         return 0  # Auth login used to probe a different service.
     fi
-    awk -v header="x-erp-$slot_domain-slot:" -v slot="$ERP_SMOKE_EXPECTED_SLOT" '
-        tolower($1) == header { sub(/\r$/, ""); count++; if (NF == 2 && $2 == slot) valid++ }
-        END { exit !(count == 1 && valid == 1 && (slot == "blue" || slot == "green")) }
-    ' "$headers" || { echo "$slot_domain: expected a single matching slot header" >&2; return 1; }
+    python3 -B "$(dirname "$0")/slot_check.py" "X-ERP-$slot_domain-Slot" "$ERP_SMOKE_EXPECTED_SLOT" \
+        "$2" "$3" "$code" < "$headers"
+}
+
+public_document() {
+    code=$(public_curl "$1-docs" -sS --max-time 10 -D "$headers" -o "$tmp" -w '%{http_code}' "$base$2") || return $?
+    check_slot "$1" GET "$2" || return 1
+    [ "$code" = 200 ] || { echo "GET $2 returned $code" >&2; return 1; }
 }
 
 # Curl in a container writes JSON and status to stdout. Match the exact expected status.
@@ -109,7 +113,7 @@ public_curl() (
     shift
     attempt=1
     while :; do
-        if output=$(curl "$@"); then
+        if output=$(curl -q "$@"); then
             printf '%s' "$output"
             exit 0
         else
@@ -138,8 +142,8 @@ login() {
         code=$(public_curl login -sS --max-time 10 -H 'Content-Type: application/json' \
             --data-binary "@$credentials" -D "$headers" -o "$tmp" -w '%{http_code}' "$base/api/auth/login") || return $?
     fi
+    if [ -z "$candidate" ]; then check_slot auth POST /api/auth/login || return 1; fi
     [ "$code" = 200 ] || { echo "auth: login returned $code" >&2; return 1; }
-    if [ -z "$candidate" ]; then check_slot auth || return 1; fi
     python3 - "$tmp" "$credentials" "${2:-}" > "$auth_header" <<'PYTHON' || return 1
 import json, sys
 try:
@@ -178,8 +182,8 @@ get_authenticated() {
         require_200 || return 1
     else
         code=$(public_curl "$domain-list" -sS --max-time 10 --header "@$2" -D "$headers" -o "$tmp" -w '%{http_code}' "$base$1") || return $?
+        check_slot "$name" GET "$1" || return 1
         [ "$code" = 200 ] || { echo "$name: GET $1 returned $code" >&2; return 1; }
-        check_slot "$name" || return 1
     fi
 }
 
@@ -213,7 +217,7 @@ check_domain() {
         public_route=
         docker exec "$router" curl -fsS --max-time 10 "$candidate/v3/api-docs" > "$tmp" || return 1
     else
-        public_curl "$name-docs" -fsS --max-time 10 -o "$tmp" "$base/docs/$name" || return $?
+        public_document "$name" "/docs/$name" || return $?
     fi
     route=$(python3 - "$tmp" "$name" "$method" "$public_route" "$route" <<'PY'
 import json
@@ -291,7 +295,7 @@ if [ "${2:-}" = item-peer ]; then
     exit
 fi
 if [ "$domain" = api-gateway ]; then
-    public_curl swagger -fsS --max-time 10 -o "$tmp" "$base/swagger-ui/index.html"
+    public_document gateway /swagger-ui/index.html
     grep -q 'swagger-ui-bundle' "$tmp"
     for name in procurement auth item inventory sales notification; do check_domain "$name"; done
 else

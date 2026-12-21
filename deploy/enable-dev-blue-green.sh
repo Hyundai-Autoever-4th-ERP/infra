@@ -28,6 +28,7 @@ if [[ -s .gateway-release ]]; then
     case "$state" in verified|restored) ;; *) echo "Outstanding Gateway release: $state" >&2; exit 1 ;; esac
 fi
 test "$(grep -c 'proxy_pass http://127.0.0.1:8080;' "$https")" = 1
+test -r slot_check.py
 ./check-dev-api.sh api-gateway
 backup=$(mktemp -d "$root/.before-blue-green.XXXXXX")
 cp -a deployed.env "$https" "$backup/"
@@ -76,22 +77,11 @@ migrating=true
 sed -i 's#proxy_pass http://127.0.0.1:8080;#include /etc/nginx/erp-gateway-route.inc;#' "$https"
 nginx -t
 systemctl reload nginx
-ready=false
-for attempt in {1..45}; do
-    if ./check-dev-api.sh api-gateway > "$backup/readiness.log" 2>&1; then ready=true; break; fi
-    sleep 3
-done
+ERP_EXPECT_EMPTY_SALES=$empty_sales python3 -B blue-green.py check-initial > "$backup/readiness.log" 2>&1 || {
+    cat "$backup/readiness.log" >&2
+    false
+}
 cat "$backup/readiness.log"
-"$ready"
-for domain in "${domains[@]}"; do
-    header=$(curl -fsS --max-time 15 -D - -o /dev/null "$public_base/docs/$domain" | tr -d '\r')
-    grep -iqx "X-ERP-$domain-Slot: blue" <<<"$header"
-    grep -iqx 'X-ERP-Gateway-Slot: blue' <<<"$header"
-    ERP_EXPECT_EMPTY_SALES=$empty_sales ./check-dev-api.sh "erp-$domain"
-done
-router=$("${overlay[@]}" ps -q domain-router)
-sales=$("${overlay[@]}" ps -q sales-blue)
-./check-dev-api.sh erp-item item-peer erp-item caller "$sales" "$(docker inspect -f '{{.Image}}' "$router")"
 touch blue-green/enabled
 trap - ERR INT TERM
 echo "All blue slots are serving. Pre-migration settings: $backup"

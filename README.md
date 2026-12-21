@@ -227,7 +227,13 @@ Authorization: Bearer <로그인 응답의 data.accessToken>
 <details>
 <summary>슬롯 확인, CORS와 Swagger 검사 기준</summary>
 
-**슬롯 확인 GET**은 HTTP 200과 대상 슬롯 헤더가 함께 있어야 통과합니다. 슬롯이 다르거나 502·503·504 또는 일시적인 연결 오류가 발생하면 1초 간격으로 최대 15회 확인합니다(첫 요청 포함).
+**슬롯 전환 직후**에는 Nginx의 이전 프로세스가 잠시 응답할 수 있습니다. [배포 스크립트](deploy/blue-green.py)는 설정을 다시 불러온 뒤 250ms 기다립니다. Gateway는 Swagger 화면, 업무 서비스는 각 서비스의 API 문서에 250ms 간격으로 새 연결을 열어 GET 요청을 보냅니다.
+
+- HTTP 200과 대상 슬롯이 **3회 연속** 확인되면 로그인과 업무 조회를 시작합니다. 이전 슬롯이 응답하거나 502·503·504 또는 일시적인 연결 오류가 발생하면 연속 횟수를 초기화하고 1초 뒤에 다시 확인합니다. 첫 요청을 포함해 최대 15회까지 시도합니다.
+- [슬롯 헤더 검사](deploy/slot_check.py)는 공개 문서와 업무 API에 동일하게 적용합니다. 검사 대상의 헤더는 하나여야 하며 값은 `blue` 또는 `green`이어야 합니다. HTTP 200인데 헤더가 없거나 중복되거나 값이 잘못되면 즉시 실패합니다.
+- 업무 요청이 다른 슬롯에서 처리되면 검사를 중단합니다. 응답을 받은 로그인 POST는 재시도하지 않습니다. 로그에서 요청 메서드·경로, 기대 슬롯과 실제 슬롯, 헤더 개수, 요청 ID를 확인할 수 있습니다.
+
+개발 서버의 배포 도구를 갱신할 때는 `blue-green.py`, `check-dev-api.sh`, `slot_check.py`, `enable-dev-blue-green.sh`를 같은 커밋에서 가져와 `/opt/erp`에 함께 둡니다.
 
 **DNS 조회 실패**가 발생하면 공개 API 요청은 1초 간격으로 최대 3회 시도합니다. 슬롯 확인 중에는 15회 한도 안에서 DNS 실패가 3회 쌓이면 멈춥니다. Jenkins의 CORS와 Swagger 검사는 DNS 오류가 난 요청을 0.5초, 1초 뒤에 재시도합니다. [DNS 복구 후 배포 이어가기](https://github.com/Hyundai-Autoever-4th-ERP/infra/wiki/jenkins-deployment-recovery#dns-조회가-실패하면)
 
