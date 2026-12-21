@@ -8,6 +8,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from slot_check import inspect_slot
+
 ROOT = Path("blue-green")
 JOURNAL = ROOT / "transition.json"
 PINS = ROOT / "slots.env"
@@ -19,6 +21,9 @@ DOMAIN_PORTS = {"auth": 8081, "item": 8082, "inventory": 8083, "procurement": 80
 PREFIX = {"api-gateway": "gateway", **{"erp-" + name: name for name in DOMAIN_PORTS}}
 IMAGE_KEYS = {service: name.upper() + "_IMAGE" for service, name in PREFIX.items()}
 ROUTER = "domain-router"
+SLOT_INTERVAL = 0.25
+STABLE_READS = 3
+SLOT_ATTEMPTS = 15
 COMPOSE = ["docker", "compose", "--env-file", ".env", "--env-file", "deployed.env",
            "--env-file", str(PINS), "-f", "compose.dev.yaml", "-f", "compose.blue-green.yaml"]
 
@@ -80,6 +85,8 @@ def switch(service, slot):
     else:
         run(*COMPOSE, "exec", "-T", ROUTER, "nginx", "-t")
         run(*COMPOSE, "exec", "-T", ROUTER, "nginx", "-s", "reload")
+    # The reload command can finish while old workers are still accepting requests.
+    time.sleep(SLOT_INTERVAL)
 
 
 def active(service):
@@ -134,35 +141,46 @@ class PublicDNSUnavailable(RuntimeError):
 
 
 def wait_for_public_slot(url, header, slot):
-    expected = f"{header}: {slot}".lower()
+    request = inspect_slot("", header).describe("GET", url, header, slot)
     dns_failures = 0
-    for attempt in range(1, 16):
+    streak = 0
+    for attempt in range(1, SLOT_ATTEMPTS + 1):
         try:
-            response = run("curl", "-sS", "--max-time", "5", "-D", "-", "-o", "/dev/null",
+            # A separate curl process opens a fresh connection for each observation.
+            response = run("curl", "-q", "-sS", "--max-time", "5", "-D", "-", "-o", "/dev/null",
                            "-w", "%{http_code}", url, capture=True)
         except subprocess.CalledProcessError as error:
             if error.returncode == 6:
                 dns_failures += 1
-                reason = f"phase=dns curl exit 6 ({dns_failures}/3)"
+                reason = f"{request} phase=dns curl exit 6 ({dns_failures}/3)"
                 if dns_failures >= 3:
-                    raise PublicDNSUnavailable(f"{url}: {reason}") from error
+                    raise PublicDNSUnavailable(reason) from error
             elif error.returncode in (7, 28, 52, 56):
-                reason = f"curl exit {error.returncode}"
+                reason = f"{request} curl exit {error.returncode}"
             else:
                 raise
         else:
             headers, status = response.rsplit("\n", 1)
-            reason = f"HTTP {status}"
+            observation = inspect_slot(headers, header)
+            reason = f"HTTP {status} " + observation.describe("GET", url, header, slot)
             if status == "200":
-                if expected in headers.lower().splitlines():
-                    return
-                reason += f" without {header}: {slot}"
+                if observation.matches(slot):
+                    streak += 1
+                    if streak == STABLE_READS:
+                        print(f"Slot stable {header} {slot} consecutive={streak} attempts={attempt}", flush=True)
+                        return
+                    if attempt < SLOT_ATTEMPTS:
+                        time.sleep(SLOT_INTERVAL)
+                    continue
+                if observation.actual not in ("blue", "green"):
+                    raise RuntimeError(reason)
             elif status not in ("502", "503", "504"):
-                raise RuntimeError(f"{url}: {reason}")
-        print(f"Slot check {attempt}/15: {reason}", file=sys.stderr, flush=True)
-        if attempt < 15:
+                raise RuntimeError(reason)
+        streak = 0
+        print(f"Slot check {attempt}/{SLOT_ATTEMPTS}: {reason}", file=sys.stderr, flush=True)
+        if attempt < SLOT_ATTEMPTS:
             time.sleep(1)
-    raise RuntimeError(f"{url} did not reach {slot}: {reason}")
+    raise RuntimeError(f"{header} did not stabilize on {slot}: consecutive={streak}/{STABLE_READS} {reason}")
 
 
 def probe(service, slot, public, allow_empty_sales=False):
@@ -191,6 +209,16 @@ def probe(service, slot, public, allow_empty_sales=False):
         run(check, service, "item-peer", slot_name(service, slot), "router", container(ROUTER))
     else:
         run(check, service, "candidate", candidate_address(service, slot), container(ROUTER), env=smoke_env)
+
+
+def check_initial_slots():
+    # After migration all containers start together. Retry health GETs, never a batch of logins.
+    time.sleep(SLOT_INTERVAL)
+    for service in PREFIX:
+        readiness(service, "blue")
+    for service in PREFIX:
+        allow_empty = service == "erp-sales" and os.getenv("ERP_EXPECT_EMPTY_SALES") == "true"
+        probe(service, "blue", True, allow_empty)
 
 
 def sales_has_empty_spec(slot):
@@ -343,5 +371,7 @@ if __name__ == "__main__":
         write(PINS, "")
         for service in PREFIX:
             write(*route(service, "blue"))
+    elif sys.argv[1:] == ["check-initial"]:
+        check_initial_slots()
     else:
         release(*sys.argv[1:])

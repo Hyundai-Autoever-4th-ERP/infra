@@ -38,7 +38,7 @@ ADMIN_PATH = "/api/users?page=0&size=20"
 class Handler(BaseHTTPRequestHandler):
     def reply(self, body):
         self.send_response(self.server.status.get(self.path, 200))
-        for name, value in self.server.headers.get(self.path, []):
+        for name, value in self.server.headers.get(self.path, self.server.default_headers):
             self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body.encode())
@@ -62,6 +62,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(json.dumps(getattr(self.server, "response", {"success": True, "error": None, "data": data})))
 
     def do_POST(self):
+        self.server.logins += 1
         login = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         account = login["employeeNumber"]
         role = self.server.admin_role if account == "test-admin" else "HQ_STAFF"
@@ -76,10 +77,12 @@ class SalesSmoke(unittest.TestCase):
     def setUp(self):
         server = self.server = HTTPServer(("127.0.0.1", 0), Handler)
         server.calls = []
+        server.logins = 0
         server.paths = {}
         server.status = {}
         server.auth = {}
         server.headers = {}
+        server.default_headers = []
         server.profile = USER
         server.users = {"content": [USER]}
         server.admin_role = "ADMIN"
@@ -93,6 +96,7 @@ class SalesSmoke(unittest.TestCase):
         root = Path(temp.name)
         self.script = root / "check.sh"
         self.script.write_text(SCRIPT.read_text().replace("/opt/erp/smoke-headers", str(root)))
+        shutil.copyfile(SCRIPT.with_name("slot_check.py"), root / "slot_check.py")
         for name in ("auth", "procurement"):
             (root / (name + "-login.json")).write_text('{"employeeNumber":"tester"}')
 
@@ -286,6 +290,7 @@ exec "$@"
         for domain in ("auth", "item", "notification"):
             path = "/api/users/me" if domain == "auth" else ROUTES[domain] + "?size=1"
             header = "X-ERP-" + domain.title() + "-Slot"
+            self.server.headers["/docs/" + domain] = [(header, "green")]
             self.server.headers[ADMIN_PATH] = [("X-ERP-Auth-Slot", "green")]
             self.server.headers[ROUTES["auth"]] = [("X-ERP-Auth-Slot", "green")]
             for values in ([], ["blue"], ["blue", "green"], ["green"]):
@@ -334,13 +339,47 @@ exec "$@"
 
     def test_gateway_slot_checked_on_business_calls(self):
         paths = {ROUTES["sales"]: {"get": {}}}
-        self.assertEqual(self.check("api-gateway", paths).returncode, 0)
-        for path in self.server.calls + [ROUTES["auth"]]:
-            self.server.headers[path] = [("X-ERP-Gateway-Slot", "blue")]
+        self.server.default_headers = [("x-erp-gateway-slot", "blue")]
         result = self.check("api-gateway", paths, slot="blue")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.server.headers["/api/users/me"] = [("X-ERP-Gateway-Slot", "green")]
-        self.assertNotEqual(self.check("api-gateway", paths, slot="blue").returncode, 0)
+        result = self.check("api-gateway", paths, slot="blue")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("path=/api/users/me", result.stderr)
+
+    def test_wrong_document_slot_stops_before_login(self):
+        self.server.default_headers = [("X-ERP-Gateway-Slot", "green")]
+        for service, path, headers in (
+                ("api-gateway", "/swagger-ui/index.html", self.server.default_headers * 2),
+                ("api-gateway", "/docs/procurement", [("X-ERP-Gateway-Slot", "blue")]),
+                ("erp-item", "/docs/item", [])):
+            with self.subTest(path=path):
+                self.server.headers = {path: headers}
+                result = self.check(service, slot="green")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("path=" + path, result.stderr)
+                self.assertEqual(self.server.logins, 0)
+
+    def test_login_slot_failure_is_diagnosed_without_replaying_post(self):
+        self.server.default_headers = [("X-ERP-Gateway-Slot", "green")]
+        for values, actual in ((["blue"], "blue"), ([], "missing"), (["green", "green"], "duplicate"),
+                               (["green", "blue"], "duplicate"), (["GREEN"], "invalid"),
+                               (["secret-slot"], "invalid")):
+            with self.subTest(values=values):
+                request_id = "ab" * 16 if actual == "blue" else "secret-request"
+                self.server.headers[ROUTES["auth"]] = [
+                    ("X-Request-Id", request_id), ("Set-Cookie", "secret-cookie"),
+                    *(("X-ERP-Gateway-Slot", value) for value in values),
+                ]
+                self.server.logins = 0
+                result = self.check("api-gateway", slot="green")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.server.logins, 1)
+                self.assertEqual(self.server.calls, [])
+                for field in ("method=POST", "path=/api/auth/login", "expected=green", "actual=" + actual,
+                              f"count={len(values)}", "requestId=" + (request_id if actual == "blue" else "-")):
+                    self.assertIn(field, result.stderr)
+                self.assertNotIn("secret-", result.stderr + result.stdout)
 
     def test_gateway_rejects_empty_even_with_bootstrap_flag(self):
         result = self.check("api-gateway", {}, allow_empty=True)
