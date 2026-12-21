@@ -186,7 +186,7 @@ def sales_has_empty_spec(slot):
     return not spec["paths"]
 
 
-def finish(tx, commit):
+def finish(tx, commit, *, already_switched=False):
     svc = tx["service"]
     live, idle = (tx["new"], tx["old"]) if commit else (tx["old"], tx["new"])
     ref = tx["image"] if commit else tx["previous"]
@@ -195,7 +195,10 @@ def finish(tx, commit):
     write(JOURNAL, json.dumps(tx))
     if image_of(slot_name(svc, live)) != ref:
         raise RuntimeError("Live slot image differs from the recorded release")
-    switch(svc, live)
+    # Only the uninterrupted domain deployment has already switched under this lock.
+    # Reloading again here can close Gateway connections during the final login.
+    if not already_switched:
+        switch(svc, live)
     probe(svc, live, True, tx.get("allow_empty_sales", False))
     # Old Nginx workers retain keep-alive requests and response streams after reload.
     for _ in range(45):
@@ -290,7 +293,7 @@ def release(service, image, operation, token):
         write(JOURNAL, json.dumps(tx))
         print("Gateway switched; awaiting Swagger verification")
     else:
-        finish(tx, True)
+        finish(tx, True, already_switched=True)
 
 
 if __name__ == "__main__":
