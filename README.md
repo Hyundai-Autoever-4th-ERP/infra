@@ -137,10 +137,23 @@ Gateway는 보호 경로에서 JWT를 검증한 뒤 사번으로 차단 키가 �
 
 1. **전환 전** — 후보 슬롯의 기동 상태와 API를 확인한 뒤 Nginx가 새 요청을 후보 슬롯으로 보낸다.
 2. **전환 직후** — 공개 HTTPS 경로에서 슬롯과 API 응답을 확인한다. 검증에 실패하면 이전 슬롯으로 되돌리고 다시 확인한다.
-3. **배포 확정** — Gateway는 Jenkins에서 Swagger 실행까지 검증한다. 기존 Nginx 연결 처리가 끝나면 이미지 digest를 기록하고 이전 슬롯을 중지한다.
+3. **배포 확정** — Gateway는 Jenkins에서 [CORS 사전 요청](ci/check-cors.cjs)과 [Swagger 실행](ci/check-swagger.cjs)이 모두 통과해야 확정한다. 기존 Nginx 연결 처리가 끝나면 이미지 digest를 기록하고 이전 슬롯을 중지한다.
 
 > **슬롯 확인 GET**은 HTTP 200과 대상 슬롯 헤더가 함께 와야 통과한다.
 > 슬롯 헤더가 맞지 않거나 502·503·504 또는 일시적인 연결 오류가 발생하면 1초 간격으로 최대 15회 확인한다(첫 요청 포함).
+
+### Gateway 배포 시 로그인 CORS 확인
+
+Jenkins가 공개 Swagger와 같은 슬롯에 `OPTIONS /api/auth/login`을 보낸다. 실제 로그인에 필요한 `POST`와 `Content-Type`을 허용하는지 확인한다. 이 검사에는 계정 정보나 쿠키를 보내지 않는다.
+
+| 요청 출처 | 통과 조건 |
+| --- | --- |
+| [프론트](https://erp-frontend-pi-gray.vercel.app) · [develop 미리보기](https://erp-frontend-git-develop-heui-jeong-wu.vercel.app) | 각각 2xx, 요청한 출처와 동일한 허용 주소, 인증 정보 허용, `POST`와 `Content-Type` 허용 |
+| 미등록 주소 `https://erp-cors-denied.vercel.app` | 403, `Access-Control-Allow-*` 헤더 없음 |
+
+- 세 응답이 같은 슬롯에서 왔는데 허용·차단 조건을 어기면 이전 슬롯으로 복원하고 두 검사를 다시 실행한다.
+- 일시적인 연결 오류나 502·503·504가 발생하면 해당 요청만 0.5초, 1초 뒤에 다시 보낸다. 시도당 제한은 8초다. 응답을 확인할 수 없거나 슬롯이 다르면 배포 확정을 보류한다.
+- Jenkins **Console Output**에서 `CORS`로 시작하는 줄을 찾는다. 시작 시각(UTC), 시도 번호, 연결 단계, 소요 시간(ms), 상태 코드와 슬롯, 요청 ID로 실패 지점을 확인한다. 응답이 없으면 네트워크 오류 코드가 남는다.
 
 ### 도메인 자동 배포가 멈췄을 때
 
@@ -157,7 +170,7 @@ Jenkins가 대기를 끝내도 EC2에서는 배포가 진행 중일 수 있다. 
 SSM 명령이 끝난 뒤 `erp-dev-release`에서 중단된 서비스(`SERVICE`)를 선택한다. `REVISION`은 비우고 아래 옵션 중 하나만 켠다.
 
 - **도메인** · `RECOVER_DOMAIN` — 확정 중이면 마무리하고, 준비·복원 중이면 이전 슬롯으로 되돌린다.
-- **Gateway** · `RECHECK_GATEWAY` — 검증 대기 중인 슬롯을 다시 확인하고 Swagger 검증을 이어간다.
+- **Gateway** · `RECHECK_GATEWAY` — 검증 대기 중인 슬롯을 다시 확인하고 CORS와 Swagger 검증을 이어간다.
 
 개발 서버는 한 번에 한 서비스만 전환한다. 다른 서비스가 전환 중이면 그 배포부터 확인한다.
 
