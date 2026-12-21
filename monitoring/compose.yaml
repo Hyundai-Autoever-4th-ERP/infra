@@ -116,7 +116,8 @@ services:
     logging:
       driver: json-file
       options: {max-size: "2m", max-file: "2"}
-    networks: [item-clients, notify-in-gateway]
+    # Docker skips port publishing when all attached networks are internal.
+    networks: [metrics-loopback, item-clients, notify-in-gateway]
     ports: ["127.0.0.1:19116:19116"]
     volumes: ["./app-metrics.conf:/etc/nginx/nginx.conf:ro"]
     mem_limit: 32m
@@ -168,6 +169,7 @@ services:
     mem_limit: 256m
     cpus: 0.30
 networks:
+  metrics-loopback: {driver: bridge}
   item-clients: {external: true, name: erp-dev_item-clients}
   notify-in-gateway: {external: true, name: erp-dev_notify-in-gateway}
 volumes:
