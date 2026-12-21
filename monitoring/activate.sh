@@ -11,6 +11,7 @@ if [ ! -s "$GRAFANA_PASSWORD_FILE" ]; then
 fi
 chown 472:472 "$GRAFANA_PASSWORD_FILE"
 chmod 400 "$GRAFANA_PASSWORD_FILE"
+./prepare-app-metrics.sh
 ./prepare-alerting.sh
 ./cloud-install.sh
 ./alloy-install.sh

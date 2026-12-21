@@ -105,7 +105,7 @@ def containers(now):
                                       text=True, timeout=5)
     for line in listing.splitlines():
         cid, name = line.split()
-        if not re.fullmatch(r"erp-(dev|logs|monitoring)-[a-z0-9-]+", name) or not re.fullmatch("[a-f0-9]{64}", cid):
+        if not re.fullmatch(r"erp-(dev|logs|monitoring|relays)-[a-z0-9-]+", name) or not re.fullmatch("[a-f0-9]{64}", cid):
             continue
         yield metric("container_info", 1, id="/system.slice/docker-" + cid + ".scope", name=name)
         try:

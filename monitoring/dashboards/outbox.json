@@ -6,7 +6,7 @@
     "outbox"
   ],
   "schemaVersion": 41,
-  "version": 1,
+  "version": 2,
   "timezone": "Asia/Seoul",
   "refresh": "15s",
   "time": {
@@ -1187,12 +1187,220 @@
       }
     },
     {
+      "id": 14,
+      "title": "알림 전송기 · 실행 상태",
+      "type": "stat",
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 12,
+        "h": 4
+      },
+      "description": "컨테이너가 없거나 실행 중이 아니면 중지로 표시합니다. 실행 중에도 마지막 DB 조회 시각을 함께 확인합니다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "erp-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "erp-prom"
+          },
+          "expr": "erp_relay_running{service=\"procurement\"}",
+          "legendFormat": "구매",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "erp-prom"
+          },
+          "expr": "erp_relay_running{service=\"inventory\"}",
+          "legendFormat": "재고",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "erp-prom"
+          },
+          "expr": "erp_relay_running{service=\"sales\"}",
+          "legendFormat": "판매",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "min": 0,
+          "noValue": "수집값 없음",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "중지",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "실행 중",
+                  "color": "green"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 15,
+      "title": "알림 전송기 · 마지막 DB 조회 후 경과 시간",
+      "type": "stat",
+      "gridPos": {
+        "x": 12,
+        "y": 20,
+        "w": 12,
+        "h": 4
+      },
+      "description": "대기열이 비어 있어도 DB 조회가 성공하면 갱신됩니다. 150초를 초과하면 빨간색으로 표시합니다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "erp-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "erp-prom"
+          },
+          "expr": "clamp_min(ceil(time() - (erp_relay_last_poll_timestamp_seconds{service=\"procurement\"} > 0)), 0) or ((erp_relay_last_poll_timestamp_seconds{service=\"procurement\"} == 0) - 1)",
+          "legendFormat": "구매",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "erp-prom"
+          },
+          "expr": "clamp_min(ceil(time() - (erp_relay_last_poll_timestamp_seconds{service=\"inventory\"} > 0)), 0) or ((erp_relay_last_poll_timestamp_seconds{service=\"inventory\"} == 0) - 1)",
+          "legendFormat": "재고",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "erp-prom"
+          },
+          "expr": "clamp_min(ceil(time() - (erp_relay_last_poll_timestamp_seconds{service=\"sales\"} > 0)), 0) or ((erp_relay_last_poll_timestamp_seconds{service=\"sales\"} == 0) - 1)",
+          "legendFormat": "판매",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:초",
+          "decimals": 0,
+          "min": 0,
+          "noValue": "수집값 없음",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 151
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "확인 불가",
+                  "color": "red"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
       "id": 10,
       "title": "ERP 전체 · 현재 발생 중인 경보",
       "type": "stat",
       "gridPos": {
         "x": 0,
-        "y": 20,
+        "y": 24,
         "w": 8,
         "h": 8
       },
@@ -1270,7 +1478,7 @@
       "type": "state-timeline",
       "gridPos": {
         "x": 8,
-        "y": 20,
+        "y": 24,
         "w": 16,
         "h": 8
       },

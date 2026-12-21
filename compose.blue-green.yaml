@@ -12,11 +12,16 @@ x-gateway: &gateway
 x-auth: &auth
   <<: *slot
   extends: {file: compose.dev.yaml, service: erp-auth}
+x-app-metrics: &app-metrics
+  ERP_METRICS_KEY: ${ERP_METRICS_KEY:-}
+  MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: "health${ERP_METRICS_KEY:+,prometheus}"
+  SPRING_APPLICATION_JSON: '{"management.metrics.distribution.percentiles-histogram.http.server.requests":true,"management.metrics.distribution.percentiles-histogram.hikaricp.connections.acquire":true}'
 x-item: &item
   <<: *slot
   extends: {file: compose.dev.yaml, service: erp-item}
   networks: [item-backend]
   environment:
+    <<: *app-metrics
     GATEWAY_PEER: erp-item
     TRUSTED_SERVICE_PEERS: ""
 x-inventory: &inventory
@@ -35,6 +40,7 @@ x-notification: &notification
   <<: *slot
   extends: {file: compose.dev.yaml, service: erp-notification}
   environment:
+    <<: *app-metrics
     GATEWAY_PEER: gateway
     TRUSTED_SERVICE_PEERS: erp-procurement,erp-inventory,erp-sales
     NOTIFICATION_SALES_KEY: ${NOTIFICATION_SALES_KEY:-}

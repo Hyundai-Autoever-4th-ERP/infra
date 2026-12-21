@@ -88,7 +88,7 @@ class StackTest(unittest.TestCase):
 
     def docker(self, now, count, events="", cid=CID, started=NOW-1):
         iso = datetime.fromtimestamp(started, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.123456789Z")
-        responses = [f"{cid} {NAME}\n{'e'*64} SECRET\n", f"{cid} /{NAME} {count} {iso}", events]
+        responses = [f"{cid} {NAME}\n{'e'*64} SECRET\n", f"{cid} /{NAME} {count} {iso} running null", events]
         with patch.object(watch, "command", side_effect=responses) as command:
             result = watch.docker(now)
             self.assertEqual(command.call_args_list[1].args[-1], cid)
@@ -102,6 +102,28 @@ class StackTest(unittest.TestCase):
         self.assertEqual(self.docker(NOW+2, 11, oom), (2, 1))
         self.assertEqual(self.docker(NOW+3, 0, cid="b"*64), (2, 1))
         self.assertEqual(self.docker(NOW+301, 0, cid="b"*64), (0, 0))
+
+    def test_relay_running_stopped_removed_and_unreadable_poll(self):
+        sales = "erp-relays-sales-1"
+        stock = "erp-relays-inventory-1"
+        other = "b" * 64
+        stamp = datetime.fromtimestamp(NOW-60, timezone.utc).isoformat().replace("+00:00", "Z")
+        logs = json.dumps([{"Output": "SECRET"}, {"Output": str(NOW-30) + "\n"}])
+        responses = [f"{CID} {sales}\n{other} {stock}",
+                     f"{CID} /{sales} 1 {stamp} running {logs}\n{other} /{stock} 0 {stamp} exited null",
+                     f"{(NOW-20)*10**9} {CID} {sales}"]
+        with patch.object(watch, "command", side_effect=responses):
+            rows = watch.docker(NOW)
+        self.assertEqual(rows['relay_running{service="sales"}'], 1)
+        self.assertEqual(rows['relay_last_poll_timestamp_seconds{service="sales"}'], NOW-30)
+        self.assertEqual(rows['container_oom_5m{name="erp-relays-sales-1"}'], 1)
+        self.assertEqual(rows['container_restarts_5m{name="erp-relays-sales-1"}'], 1)
+        for service in ("inventory", "procurement"):
+            self.assertEqual(rows[f'relay_running{{service="{service}"}}'], 0)
+            self.assertEqual(rows[f'relay_last_poll_timestamp_seconds{{service="{service}"}}'], 0)
+        self.assertNotIn("SECRET", str(rows))
+        for invalid in ("", "SECRET", "1.0", "-2", str(NOW+60)):
+            self.assertEqual(watch.last_poll(json.dumps([{"Output": invalid}]), NOW), 0)
 
     def test_checked_tls_connection(self):
         with patch.object(watch.ssl, "create_default_context") as create, \

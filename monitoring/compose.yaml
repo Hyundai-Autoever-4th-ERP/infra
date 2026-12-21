@@ -104,6 +104,23 @@ services:
       - alerts:/alertmanager
     mem_limit: 96m
     cpus: 0.10
+  app-metrics:
+    image: nginx@sha256:839a46320b970364a4b36235bc6460ebd59ef390e04aee23c55ade270301fc5c
+    entrypoint: [nginx, -g, "daemon off;"]
+    user: "65534:65534"
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp:size=8m,noexec"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: json-file
+      options: {max-size: "2m", max-file: "2"}
+    networks: [item-clients, notify-in-gateway]
+    ports: ["127.0.0.1:19116:19116"]
+    volumes: ["./app-metrics.conf:/etc/nginx/nginx.conf:ro"]
+    mem_limit: 32m
+    cpus: 0.10
   prometheus:
     <<: *private
     image: prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
@@ -115,6 +132,7 @@ services:
       - --storage.tsdb.retention.size=450MB
       - --query.max-concurrency=2
     volumes:
+      - /opt/erp/.monitoring/app-metrics-key:/run/secrets/app-metrics-key:ro
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./alerts.yml:/etc/prometheus/alerts.yml:ro
       - metrics:/prometheus
@@ -149,6 +167,9 @@ services:
       - grafana:/var/lib/grafana
     mem_limit: 256m
     cpus: 0.30
+networks:
+  item-clients: {external: true, name: erp-dev_item-clients}
+  notify-in-gateway: {external: true, name: erp-dev_notify-in-gateway}
 volumes:
   alerts: {}
   metrics: {}

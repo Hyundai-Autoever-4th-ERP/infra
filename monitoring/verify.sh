@@ -39,7 +39,7 @@ for attempt in range(30):
             if not metrics(expr):
                 raise ValueError("Missing: " + expr)
         outbox = grafana("/api/dashboards/uid/erp-outbox")["dashboard"]
-        if len(outbox["panels"]) != 13:
+        if len(outbox["panels"]) != 15:
             raise ValueError("Outbox dashboard unavailable")
         uids = ["erp-dev", "erp-outbox", "erp-api", "erp-infra", "erp-containers", "erp-db", "erp-cicd", "erp-logs", "erp-delivery"]
         boards = [grafana("/api/dashboards/uid/" + uid)["dashboard"] for uid in uids]
@@ -55,6 +55,19 @@ for attempt in range(30):
                        if 'probe_http_duration_seconds' in t["expr"] and f'phase="{phase}"' in t["expr"]]
             if len(queries) != 1 or {s["metric"]["instance"] for s in metrics(queries[0])} != services:
                 raise ValueError("Missing public health measurements: " + phase)
+        # Idle gauges still return a sample at zero. Event rates may be empty on a quiet server.
+        for expr in ['up{job="application"} == 1', 'hikaricp_connections_pending{job="application"}',
+                     'hikaricp_connections_acquire_seconds_bucket{job="application"}']:
+            if {row["metric"]["service"] for row in metrics(expr)} != {"item", "notification"}:
+                raise ValueError("Missing application series: " + expr)
+        for name in ("erp_sse_active", "erp_notification_delivery_seconds_bucket",
+                     "erp_sse_changed_total", "erp_sse_poll_failures_total",
+                     "erp_sse_poll_last_success_timestamp_seconds", "erp_sse_change_delay_seconds_bucket"):
+            if not metrics(name + '{job="application",service="notification"}'):
+                raise ValueError("Missing notification series: " + name)
+        for expr in ["erp_relay_running == 1", "time() - erp_relay_last_poll_timestamp_seconds <= 150"]:
+            if {row["metric"]["service"] for row in metrics(expr)} != {"sales", "procurement", "inventory"}:
+                raise ValueError("Relay unavailable: " + expr)
         for panel in [p for board in boards if board["uid"] != "erp-logs" for p in board["panels"]]:
             for target in panel.get("targets", []):
                 metrics(target["expr"])

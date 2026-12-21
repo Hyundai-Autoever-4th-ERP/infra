@@ -10,6 +10,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
+from pathlib import Path
 from threading import local
 from collections import OrderedDict
 
@@ -135,6 +136,13 @@ def recipients(db, event, role):
 
 def deliver(db, domain, key):
     event = db.execute(CLAIM).fetchone()
+    # A successful empty poll also proves that the worker can reach its database.
+    if poll_file := os.environ.get("RELAY_POLL_FILE"):
+        try:
+            Path(poll_file).touch()
+        except OSError:
+            # Health reporting must not strand an already claimed event.
+            logging.warning("%s poll timestamp unavailable", domain)
     if not event:
         return False
     attempt = event["attempt_count"]

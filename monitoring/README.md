@@ -67,13 +67,21 @@ Prometheus가 [경보](alerts.yml)를 판정하면 [Alertmanager](alertmanager.y
 
 [운영 절차](https://github.com/Hyundai-Autoever-4th-ERP/infra/wiki/dev-operations)에서 디스크 확보, DB 복원과 경보 기준을 확인한다. [로그 수집](LOGS.md)은 허용한 필드만 저장한다. API 지연은 Gateway가 응답 헤더를 보낼 때까지의 시간이다. 최근 5분의 지연 구간별 요청 수로 p95와 p99를 추정한다. 표본이 적거나 10초를 넘긴 요청이 많을 때는 로그를 함께 확인한다.
 
-- 관리자 환경에서 먼저 `python3 monitoring/external-setup.py`로 서울 리전의 대상을 확인하고 `--apply`를 붙여 외부 감시를 시작한다. `/erp/monitoring/external-watch`에 결과가 들어온 뒤 `cloud-access.py`와 `aws-alarms.py`를 같은 방식으로 적용한다. EC2가 기동한 후에만 예기치 않은 정지를 알린다. 매일 21시에는 감시를 초기화한다. 시작과 종료 일정은 변경하지 않는다.
+- 관리자 환경에서 먼저 `python3 monitoring/external-setup.py`로 서울 리전의 대상을 확인하고 `--apply`를 붙여 외부 감시를 시작한다. `/erp/monitoring/external-watch`에 결과가 들어온 뒤 `cloud-access.py`와 `aws-alarms.py`를 같은 방식으로 적용한다. 개발 EC2와 RDS는 24시간 감시한다. Jenkins는 한국 시간 09시와 21시부터 각각 10분 동안 상태 전환을 기다린다. 09시 10분에 실행되지 않았거나 21시 10분에 중지되지 않았으면 알린다.
 - Jenkins EC2의 `/opt/erp/monitoring`에 `jenkins-metrics.py`를 복사한다. `jenkins-metrics.service`와 `jenkins-metrics.timer`를 `/etc/systemd/system`에 설치하고 `systemctl daemon-reload && systemctl enable --now jenkins-metrics.timer`를 실행한다. 1분마다 최근 완료된 빌드의 결과와 소요 시간, 서버 자원 수치만 Parameter Store의 `/erp/monitoring/jenkins`에 기록한다.
 - 개발 EC2의 `/etc/erp-jenkins-instance`에는 Jenkins 인스턴스 ID 한 줄을 넣는다. 아래 설치 절차에서 `cloud-metrics.timer`와 로그 수집기를 함께 시작한다. Node Exporter는 루트 디스크와 같은 파일시스템의 전용 폴더를 읽고 cAdvisor는 시스템의 cgroup을 읽는다. 두 컨테이너에는 Docker 소켓을 연결하지 않는다.
 - `deploy/erp-dev-image-cleanup.{service,timer}`를 개발 EC2의 `/etc/systemd/system`에 설치한다. `/opt/erp`에서 `. ./registry.env && python3 list-old-images.py "$DEV_ECR_REGISTRY"`로 대상을 검토하고 `systemctl daemon-reload && systemctl enable --now erp-dev-image-cleanup.timer`를 실행한다.
 - 개발 서버에서 `cloud-install.sh`를 실행하면 클라우드 지표, DB 세션, 업무 조회, 모니터링 자체 점검, Redis 수집을 위한 타이머를 등록한다. 먼저 아래 전용 계정 파일과 DB 인증서, 로그 수집기를 준비한다. 서비스별 최대 연결은 6개, 최소 유휴는 2개다. DB 세션 수집기는 각 DB에 한 번씩 순서대로 연결하며 자기 자신을 집계에서 제외한다.
 - 개발 DB의 자동 백업 보존 기간은 최소 1일이다. 백업이 꺼져 있으면 경보를 보낸다. 완료된 자동 스냅샷이 없거나 30시간을 넘긴 경우, 최근 복원 가능 시각이 없거나 1시간을 초과해 뒤처진 경우도 경보 대상이다. DB가 중지된 동안은 검사를 건너뛴다. 재기동 후 첫 1시간은 스냅샷과 복원 시각에 대한 경보를 유예하되, 두 조건이 충족되면 즉시 정상으로 판정한다. Grafana에서 마지막 검사 시각과 현재 상태를 함께 확인한다.
 - 관리 환경에서 `python3 monitoring/restore-check.py --install`로 월만 입력받는 전용 SSM 문서를 등록한다. `python3 monitoring/restore-setup.py`로 확인한 후 `--apply`를 붙여 복원 일정과 정리 전용 일정을 설치한다. 2027년 1월부터 한국 시간 10~16시대에 서버와 DB가 준비되면 한 달에 한 번 비공개 임시 DB에 복원한다. 서비스별 테이블 읽기와 임시 DB 삭제를 확인한다. 상태는 `/erp/monitoring/restore-drill`에서 확인한다.
+
+## 부품과 알림 지표 확인
+
+1. 개발 EC2에서 `monitoring/prepare-app-metrics.sh`를 실행한 뒤 부품과 알림을 차례로 배포한다. 이 스크립트는 기존 키를 유지하며 앱과 수집기의 키가 다르면 중단한다.
+2. `monitoring/activate.sh`로 수집기를 적용한다. Prometheus가 키 파일을 읽어 `X-Metrics-Key`를 붙인다. 호스트의 `127.0.0.1:19116`에서 고정된 두 경로만 내부 라우터를 거쳐 현재 슬롯으로 전달한다. 공개 주소로 관리용 포트를 열지 않는다.
+3. `monitoring/verify.sh`로 두 서비스의 DB 연결 대기, 알림 연결 수와 전송기 3개의 마지막 조회 시각을 확인한다. `up{job="application"}`이 0이면 라우터와 인증 설정을 확인한다. 결과 자체가 비면 Prometheus 수집 설정을 먼저 본다.
+
+[알림 지연과 DB 연결 대기](https://cog-monitor.duckdns.org/d/erp-delivery)에서 DB 저장과 SSE 변경 신호를 따로 확인한다. 연결이 없으면 변경 조회가 멈추고, 새 이벤트가 없으면 지연 시간은 비어 있다. 전송 성공은 서버가 신호를 썼다는 뜻이다. 브라우저가 실제로 목록을 갱신한 시각까지 측정하지 않는다.
 
 ## 메일이 왔을 때
 
