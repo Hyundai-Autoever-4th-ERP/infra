@@ -32,8 +32,10 @@ pipeline {
                     sh ci/test-domain-recovery.sh
                     sh ci/test-ssm-deployment-history.sh
                     tar -cf - ci deploy monitoring | docker run --rm -i -w /workspace python:3.13-alpine sh -ec '
-                        apk add --no-cache curl
+                        apk add --no-cache curl nodejs
                         tar -xf -
+                        node --test ci/test-cors.cjs
+                        sh ci/test-gateway-release.sh
                         python -B ci/test-gateway-recovery.py
                         python -B ci/test-dev-disk.py
                         python -B ci/test-jenkins-metrics.py
