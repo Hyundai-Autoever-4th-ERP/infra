@@ -5,7 +5,7 @@
     "erp"
   ],
   "schemaVersion": 41,
-  "version": 2,
+  "version": 3,
   "timezone": "Asia/Seoul",
   "refresh": "30s",
   "time": {
@@ -722,6 +722,254 @@
           ],
           "values": false,
           "fields": ""
+        }
+      }
+    },
+    {
+      "id": 12,
+      "title": "공개 경로 · DNS 조회",
+      "description": "공개 도메인을 IP 주소로 바꾸는 시간입니다. 개발 EC2에서 15초마다 서비스별 /health 경로를 호출한 결과입니다. 실패한 검사는 제외합니다.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 38,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "erp-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "erp-prom"
+          },
+          "expr": "1000 * probe_http_duration_seconds{job=\"service\",phase=\"resolve\"} and on (job, instance) (probe_success{job=\"service\"} == 1)",
+          "legendFormat": "{{instance}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0,
+          "noValue": "데이터 없음",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 6,
+            "showPoints": "auto",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 13,
+      "title": "공개 경로 · TCP 연결",
+      "description": "대상 IP에 TCP 연결을 맺는 시간입니다. 개발 EC2에서 15초마다 서비스별 /health 경로를 호출한 결과입니다. 실패한 검사는 제외합니다.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 38,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "erp-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "erp-prom"
+          },
+          "expr": "1000 * probe_http_duration_seconds{job=\"service\",phase=\"connect\"} and on (job, instance) (probe_success{job=\"service\"} == 1)",
+          "legendFormat": "{{instance}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0,
+          "noValue": "데이터 없음",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 6,
+            "showPoints": "auto",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 14,
+      "title": "공개 경로 · TLS 협상",
+      "description": "HTTPS 인증서를 확인하고 암호화 연결을 맺는 시간입니다. 개발 EC2에서 15초마다 서비스별 /health 경로를 호출한 결과입니다. 실패한 검사는 제외합니다.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 47,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "erp-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "erp-prom"
+          },
+          "expr": "1000 * probe_http_duration_seconds{job=\"service\",phase=\"tls\"} and on (job, instance) (probe_success{job=\"service\"} == 1)",
+          "legendFormat": "{{instance}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0,
+          "noValue": "데이터 없음",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 6,
+            "showPoints": "auto",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 15,
+      "title": "공개 경로 · 첫 응답 대기",
+      "description": "요청을 보낸 뒤 응답이 시작될 때까지의 시간입니다. 네트워크와 서버 처리가 모두 포함됩니다. 개발 EC2에서 15초마다 서비스별 /health 경로를 호출한 결과입니다. 실패한 검사는 제외합니다.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 47,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "erp-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "erp-prom"
+          },
+          "expr": "1000 * probe_http_duration_seconds{job=\"service\",phase=\"processing\"} and on (job, instance) (probe_success{job=\"service\"} == 1)",
+          "legendFormat": "{{instance}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0,
+          "noValue": "데이터 없음",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 6,
+            "showPoints": "auto",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
         }
       }
     }

@@ -39,6 +39,67 @@ FIXTURE_PORTS = {"auth": 8081, "inventory": 8083, "procurement": 8084, "sales": 
 
 
 class RecoveryTest(unittest.TestCase):
+    def test_public_dns_has_a_bounded_retry_and_does_not_skip_slot_check(self):
+        failure = subprocess.CalledProcessError(6, "curl")
+        good = "X-ERP-Item-Slot: green\n\n200"
+        with patch.object(bg, "time"), patch.object(bg, "run", side_effect=[
+                failure, "X-ERP-Item-Slot: blue\n\n200", failure, good]) as run:
+            bg.wait_for_public_slot("http://test", "X-ERP-Item-Slot", "green")
+            self.assertEqual(run.call_count, 4)
+        with patch.object(bg, "time"), patch.object(bg, "run", side_effect=failure) as run:
+            with self.assertRaises(bg.PublicDNSUnavailable):
+                bg.wait_for_public_slot("http://test", "X-ERP-Item-Slot", "green")
+            self.assertEqual(run.call_count, 3)
+        with patch.object(bg, "wait_for_public_slot"), patch.object(
+                bg, "run", side_effect=subprocess.CalledProcessError(75, "check-dev-api.sh")):
+            with self.assertRaises(bg.PublicDNSUnavailable):
+                bg.probe("api-gateway", "green", True)
+
+    def test_item_peer_login_dns_failure_keeps_public_check_inconclusive(self):
+        with patch.object(bg, "wait_for_public_slot"), patch.object(bg, "container"), patch.object(
+                bg, "active", return_value="blue"), patch.object(bg, "run", side_effect=[
+                    None, "image", subprocess.CalledProcessError(75, "check-dev-api.sh")]) as run:
+            with self.assertRaises(bg.PublicDNSUnavailable):
+                bg.probe("erp-item", "green", True)
+            self.assertEqual(run.call_args.args[2], "item-peer")
+
+    def test_post_switch_dns_retry_requires_same_image_and_new_public_proof(self):
+        for service in ("erp-notification", "api-gateway"):
+            with self.subTest(service=service), tempfile.TemporaryDirectory() as root, \
+                    patch.object(bg, "JOURNAL", Path(root) / "transition"), \
+                    patch.object(bg, "check_capacity"), patch.object(bg, "run"), \
+                    patch.object(bg, "image_of", side_effect=["old", "ref@new", "other"]) as image, \
+                    patch.object(bg, "active", return_value="blue") as active, \
+                    patch.object(bg, "switch") as switch, patch.object(bg, "finish") as finish, \
+                    patch.object(bg, "probe") as probe, patch.object(bg, "readiness"), patch.object(bg, "pin"):
+                probe.side_effect = [None, None, bg.PublicDNSUnavailable()]
+                with self.assertRaises(bg.PublicDNSUnavailable):
+                    bg.release(service, "ref@new", "deploy", "token")
+                tx = json.loads(bg.JOURNAL.read_text())
+                self.assertEqual(tx["phase"], "checking")
+                switch.assert_called_once_with(service, "green")
+                with self.assertRaisesRegex(RuntimeError, "Stale|passed"):
+                    bg.release(service, "ref@new", "verify", "token")
+                active.return_value = "green"
+                with self.assertRaisesRegex(RuntimeError, "differs"):
+                    bg.release(service, "", "pending", "")
+                image.side_effect = None
+                image.return_value = "ref@new"
+                probe.side_effect = bg.PublicDNSUnavailable()
+                with self.assertRaises(bg.PublicDNSUnavailable):
+                    bg.release(service, "", "pending", "")
+                finish.assert_not_called()
+                probe.side_effect = None
+                bg.release(service, "", "pending", "")
+                if service == "api-gateway":
+                    self.assertEqual(json.loads(bg.JOURNAL.read_text())["phase"], "pending")
+                    probe.side_effect = bg.PublicDNSUnavailable()
+                    with self.assertRaises(bg.PublicDNSUnavailable):
+                        bg.release(service, "", "pending", "")
+                    finish.assert_not_called()
+                else:
+                    finish.assert_called_once_with(tx, True, already_switched=True)
+
     def test_public_slot_retries_only_transient_failures(self):
         ok = "X-ERP-Item-Slot: green\r\n\r\n200"
         for failure in (502, 503, 504):

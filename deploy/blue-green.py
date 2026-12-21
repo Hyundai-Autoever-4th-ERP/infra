@@ -129,16 +129,27 @@ def readiness(service, slot):
     raise RuntimeError(f"Readiness failed for {service} {slot}")
 
 
+class PublicDNSUnavailable(RuntimeError):
+    """The public check did not reach the server."""
+
+
 def wait_for_public_slot(url, header, slot):
     expected = f"{header}: {slot}".lower()
+    dns_failures = 0
     for attempt in range(1, 16):
         try:
             response = run("curl", "-sS", "--max-time", "5", "-D", "-", "-o", "/dev/null",
                            "-w", "%{http_code}", url, capture=True)
         except subprocess.CalledProcessError as error:
-            if error.returncode not in (7, 28, 52, 56):
+            if error.returncode == 6:
+                dns_failures += 1
+                reason = f"phase=dns curl exit 6 ({dns_failures}/3)"
+                if dns_failures >= 3:
+                    raise PublicDNSUnavailable(f"{url}: {reason}") from error
+            elif error.returncode in (7, 28, 52, 56):
+                reason = f"curl exit {error.returncode}"
+            else:
                 raise
-            reason = f"curl exit {error.returncode}"
         else:
             headers, status = response.rsplit("\n", 1)
             reason = f"HTTP {status}"
@@ -163,12 +174,17 @@ def probe(service, slot, public, allow_empty_sales=False):
         path = "/swagger-ui/index.html" if service == "api-gateway" else f"/docs/{domain}"
         base = smoke_env.get("ERP_SMOKE_BASE") or "https://cog-erp.duckdns.org"
         wait_for_public_slot(base.rstrip("/") + path, header, slot)
-        run(check, service, env={**smoke_env, "ERP_SMOKE_EXPECTED_SLOT": slot})
-        if service == "erp-item":
-            router = container(ROUTER)
-            sales = slot_name("erp-sales", active("erp-sales"))
-            run(check, service, "item-peer", "erp-item", "caller", container(sales),
-                run("docker", "inspect", "-f", "{{.Image}}", router, capture=True))
+        try:
+            run(check, service, env={**smoke_env, "ERP_SMOKE_EXPECTED_SLOT": slot})
+            if service == "erp-item":
+                router = container(ROUTER)
+                sales = slot_name("erp-sales", active("erp-sales"))
+                run(check, service, "item-peer", "erp-item", "caller", container(sales),
+                    run("docker", "inspect", "-f", "{{.Image}}", router, capture=True))
+        except subprocess.CalledProcessError as error:
+            if error.returncode == 75:
+                raise PublicDNSUnavailable(f"{service}: DNS unavailable during public API check") from error
+            raise
     elif service == "api-gateway":
         run(check, service, env={**smoke_env, "ERP_SMOKE_BASE": f"http://127.0.0.1:{PORTS[slot]}"})
     elif service == "erp-item":
@@ -243,13 +259,25 @@ def release(service, image, operation, token):
         if tx:
             if tx["service"] != service:
                 raise RuntimeError("Another service owns the transition: " + tx["service"])
-            if tx["phase"] == "pending" and service == "api-gateway":
+            if tx["phase"] == "checking" or (tx["phase"] == "pending" and service == "api-gateway"):
+                if tx["phase"] == "checking":
+                    if active(service) != tx["new"] or image_of(slot_name(service, tx["new"])) != tx["image"]:
+                        raise RuntimeError("Live slot differs from the release awaiting DNS recheck")
                 try:
-                    probe(service, tx["new"], True)
+                    probe(service, tx["new"], True, tx.get("allow_empty_sales", False))
+                except PublicDNSUnavailable:
+                    raise
                 except Exception:
                     finish(tx, False)
                     print("No pending release")
                     return
+                if service != "api-gateway":
+                    finish(tx, True, already_switched=True)
+                    print("No pending release")
+                    return
+                if tx["phase"] != "pending":
+                    tx["phase"] = "pending"
+                    write(JOURNAL, json.dumps(tx))
                 print("PENDING", tx["image"].split("@")[1], tx["token"])
                 return
             finish(tx, tx["phase"] == "accepting")
@@ -284,7 +312,18 @@ def release(service, image, operation, token):
         readiness(service, new)
         probe(service, new, False, allow_empty_sales)
         switch(service, new)
+    except BaseException:
+        finish(tx, False)
+        raise
+    try:
         probe(service, new, True, allow_empty_sales)
+    except PublicDNSUnavailable:
+        # Both slots stay available. A fresh public check is required before acceptance.
+        tx["phase"] = "checking"
+        write(JOURNAL, json.dumps(tx))
+        option = "RECHECK_GATEWAY" if service == "api-gateway" else "RECOVER_DOMAIN"
+        print(f"DNS unavailable after switch. Run {option} for {service}.", file=sys.stderr)
+        raise
     except BaseException:
         finish(tx, False)
         raise

@@ -41,7 +41,7 @@ for attempt in range(30):
         outbox = grafana("/api/dashboards/uid/erp-outbox")["dashboard"]
         if len(outbox["panels"]) != 13:
             raise ValueError("Outbox dashboard unavailable")
-        uids = ["erp-dev", "erp-outbox", "erp-api", "erp-infra", "erp-containers", "erp-db", "erp-cicd", "erp-logs"]
+        uids = ["erp-dev", "erp-outbox", "erp-api", "erp-infra", "erp-containers", "erp-db", "erp-cicd", "erp-logs", "erp-delivery"]
         boards = [grafana("/api/dashboards/uid/" + uid)["dashboard"] for uid in uids]
         if grafana("/api/datasources/uid/erp-loki/health")["status"] != "OK":
             raise ValueError("Loki health check failed")
@@ -49,6 +49,12 @@ for attempt in range(30):
             if board["uid"] not in uids or len(board["links"]) != len(uids) - 1:
                 raise ValueError("Dashboard or navigation missing")
             metrics(board["annotations"]["list"][0]["expr"])
+        api = next(board for board in boards if board["uid"] == "erp-api")
+        for phase in ("resolve", "connect", "tls", "processing"):
+            queries = [t["expr"] for panel in api["panels"] for t in panel.get("targets", [])
+                       if 'probe_http_duration_seconds' in t["expr"] and f'phase="{phase}"' in t["expr"]]
+            if len(queries) != 1 or {s["metric"]["instance"] for s in metrics(queries[0])} != services:
+                raise ValueError("Missing public health measurements: " + phase)
         for panel in [p for board in boards if board["uid"] != "erp-logs" for p in board["panels"]]:
             for target in panel.get("targets", []):
                 metrics(target["expr"])
