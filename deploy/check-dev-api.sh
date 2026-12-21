@@ -103,6 +103,26 @@ elif domain in ("item", "notification"):
 PYTHON
 }
 
+# curl 6 means no origin connection. Never replay a login after sending the request.
+public_curl() (
+    label=$1
+    shift
+    attempt=1
+    while :; do
+        if output=$(curl "$@"); then
+            printf '%s' "$output"
+            exit 0
+        else
+            rc=$?
+        fi
+        [ "$rc" -eq 6 ] || exit 1
+        echo "$label: phase=dns curl exit 6 attempt=$attempt/3" >&2
+        [ "$attempt" -lt 3 ] || exit 75  # DNS unavailable, no HTTP response
+        sleep 1
+        attempt=$((attempt + 1))
+    done
+)
+
 login() {
     credentials=${1:-/opt/erp/smoke-headers/auth-login.json}
     if [ ! -f "$credentials" ] || [ ! -s "$credentials" ]; then
@@ -115,8 +135,8 @@ login() {
         require_200 || return 1
         code=200
     else
-        code=$(curl -sS --max-time 10 -H 'Content-Type: application/json' \
-            --data-binary "@$credentials" -D "$headers" -o "$tmp" -w '%{http_code}' "$base/api/auth/login") || return 1
+        code=$(public_curl login -sS --max-time 10 -H 'Content-Type: application/json' \
+            --data-binary "@$credentials" -D "$headers" -o "$tmp" -w '%{http_code}' "$base/api/auth/login") || return $?
     fi
     [ "$code" = 200 ] || { echo "auth: login returned $code" >&2; return 1; }
     if [ -z "$candidate" ]; then check_slot auth || return 1; fi
@@ -157,19 +177,19 @@ get_authenticated() {
             "$candidate$1" < "$2" > "$tmp" || return 1
         require_200 || return 1
     else
-        code=$(curl -sS --max-time 10 --header "@$2" -D "$headers" -o "$tmp" -w '%{http_code}' "$base$1") || return 1
+        code=$(public_curl "$domain-list" -sS --max-time 10 --header "@$2" -D "$headers" -o "$tmp" -w '%{http_code}' "$base$1") || return $?
         [ "$code" = 200 ] || { echo "$name: GET $1 returned $code" >&2; return 1; }
         check_slot "$name" || return 1
     fi
 }
 
 check_auth() {
-    login /opt/erp/smoke-headers/auth-profile-login.json HQ_STAFF || return 1
-    get_authenticated /api/users/me "$auth_header" || return 1
+    login /opt/erp/smoke-headers/auth-profile-login.json HQ_STAFF || return $?
+    get_authenticated /api/users/me "$auth_header" || return $?
     validate_response profile "$credentials" || return 1
     echo "auth: login and GET /api/users/me verified"
-    login /opt/erp/smoke-headers/auth-admin-login.json ADMIN || return 1
-    get_authenticated '/api/users?page=0&size=20' "$auth_header" || return 1
+    login /opt/erp/smoke-headers/auth-admin-login.json ADMIN || return $?
+    get_authenticated '/api/users?page=0&size=20' "$auth_header" || return $?
     validate_response auth || return 1
     echo "auth: GET /api/users verified with ADMIN"
 }
@@ -193,7 +213,7 @@ check_domain() {
         public_route=
         docker exec "$router" curl -fsS --max-time 10 "$candidate/v3/api-docs" > "$tmp" || return 1
     else
-        curl -fsS --max-time 10 "$base/docs/$name" > "$tmp" || return 1
+        public_curl "$name-docs" -fsS --max-time 10 -o "$tmp" "$base/docs/$name" || return $?
     fi
     route=$(python3 - "$tmp" "$name" "$method" "$public_route" "$route" <<'PY'
 import json
@@ -233,13 +253,13 @@ PY
     # Optional root-owned file containing a test account's Authorization header.
     header="/opt/erp/smoke-headers/$name"
     if [ "$name" = procurement ]; then
-        login /opt/erp/smoke-headers/procurement-login.json HQ_STAFF || return 1
+        login /opt/erp/smoke-headers/procurement-login.json HQ_STAFF || return $?
         header=$auth_header
     elif [ "$name" = inventory ] || [ ! -f "$header" ]; then
-        login || return 1
+        login || return $?
         header=$auth_header
     fi
-    get_authenticated "$route$query" "$header" || return 1
+    get_authenticated "$route$query" "$header" || return $?
     validate_response "$name" || return 1
     echo "$name: GET $route 200, list response verified"
 }
@@ -271,7 +291,7 @@ if [ "${2:-}" = item-peer ]; then
     exit
 fi
 if [ "$domain" = api-gateway ]; then
-    curl -fsS --max-time 10 "$base/swagger-ui/index.html" > "$tmp"
+    public_curl swagger -fsS --max-time 10 -o "$tmp" "$base/swagger-ui/index.html"
     grep -q 'swagger-ui-bundle' "$tmp"
     for name in procurement auth item inventory sales notification; do check_domain "$name"; done
 else

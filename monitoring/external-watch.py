@@ -3,6 +3,8 @@ from datetime import datetime, timedelta, timezone
 import http.client
 import json
 import os
+import socket
+import ssl
 
 KST = timezone(timedelta(hours=9))
 FIRST_BACKUP_CHECK = datetime(2026, 12, 16, 20, 45, tzinfo=KST)
@@ -17,40 +19,59 @@ LABELS = {"dev": "개발 EC2", "jenkins": "Jenkins EC2"}
 
 
 def probe(host, path, marker):
-    # HTTPSConnection verifies the certificate and never follows a redirect to another site.
+    """Return a bounded diagnostic on failure. Never copy exceptions or HTTP bodies into SNS."""
     connection = http.client.HTTPSConnection(host + ".duckdns.org", timeout=4)
+    stage = "연결"
     try:
+        connection.connect()
+        stage = "응답"
         connection.request("GET", path, headers={"Accept-Encoding": "identity"})
         response = connection.getresponse()
-        return response.status == 200 and marker in response.read(131072).lower()
+        if response.status != 200:
+            return f"HTTP {response.status} 응답을 받았습니다. 해당 시각의 접속 로그를 확인하세요."
+        if marker not in response.read(131072).lower():
+            return "HTTP 200 응답에 예상한 화면 내용이 없습니다. 리다이렉트와 프록시 설정을 확인하세요."
+        return None
+    except socket.gaierror:
+        return "DNS 조회에 실패했습니다. 공개 도메인의 주소와 DNS 응답을 확인하세요."
+    except ssl.SSLCertVerificationError:
+        return "TLS 인증서를 검증하지 못했습니다. 유효 기간과 도메인, 인증서 체인을 확인하세요."
+    except ssl.SSLError:
+        return "TLS 통신에 실패했습니다. HTTPS 설정과 Nginx 오류 로그를 확인하세요."
+    except TimeoutError:
+        return f"{stage} 시간이 초과됐습니다. HTTPS 경로와 서버 지연을 확인하세요."
+    except ConnectionRefusedError:
+        return "서버가 TCP 연결을 거부했습니다. 443 포트와 Nginx 상태를 확인하세요."
     except (OSError, http.client.HTTPException):
-        return False
+        return f"서버 {stage} 중 통신 오류가 발생했습니다. 네트워크와 Nginx 로그를 확인하세요."
     finally:
         connection.close()
 
 
-def notify(sns, title, failed, now, demo=False):
+def notify(sns, title, failed, now, demo=False, reason=None):
     prefix = "[훈련] " if demo else ""
     subject = prefix + ("[ERP 장애] " if failed else "[ERP 복구] ") + title
     note = "알림 경로 확인용 모의 훈련입니다. 실제 장애는 발생하지 않았습니다." if demo else (
         "예정된 종료 시간 외에 중지를 확인했습니다. EC2 상태와 작업 이력을 확인하세요." if failed and title.endswith("EC2")
         else "두 번 연속 접속에 실패했습니다. 공개 주소와 서버 상태를 확인하세요." if failed
         else "외부 감시에서 정상 동작을 다시 확인했습니다.")
+    if failed and reason:
+        note = f"두 번 연속 접속에 실패했습니다.\n최근 점검 결과: {reason}"
     sns.publish(TopicArn=os.environ["TOPIC"], Subject=subject,
                 Message=f"{subject}\n{now:%Y-%m-%d %H:%M} (한국 시간)\n{note}")
 
 
-def transition(state, notices, key, failed, limit):
+def transition(state, notices, key, failed, limit, reason=None):
     failures = state.setdefault("failures", {})
     old = failures.get(key, 0)
     if not failed:
         failures.pop(key, None)
         if old >= limit:
-            notices.append((key, False))
+            notices.append((key, False, None))
     else:
         failures[key] = min(old + 1, limit)
         if old + 1 == limit:
-            notices.append((key, True))
+            notices.append((key, True, reason))
 
 
 def hosts(ec2, state, notices, now):
@@ -81,9 +102,11 @@ def hosts(ec2, state, notices, now):
             continue
         checks[key] = "running"
         for label, host, path, marker in routes:
-            ok = probe(host, path, marker)
-            checks[label] = "ok" if ok else "failed"
-            transition(state, notices, label + " HTTPS", not ok, 2)
+            reason = probe(host, path, marker)
+            checks[label] = "failed" if reason else "ok"
+            if reason:
+                print(json.dumps({"target": label, "reason": reason}, ensure_ascii=False))
+            transition(state, notices, label + " HTTPS", bool(reason), 2, reason)
     for key, routes in ROUTES.items():
         for label, *_ in routes:
             checks.setdefault(label, "skipped")
@@ -126,8 +149,8 @@ def watch(client, now):
         return {"duplicate": True}
     notices = []
     result = hosts(client("ec2"), state, notices, now)
-    for title, failed in notices:
-        notify(client("sns"), title, failed, now)
+    for title, failed, reason in notices:
+        notify(client("sns"), title, failed, now, reason=reason)
     # Keep host transitions even when the independent backup check cannot run.
     state["last"] = int(now.timestamp())
     state["checks"] = result

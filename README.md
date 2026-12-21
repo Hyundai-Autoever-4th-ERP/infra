@@ -220,7 +220,7 @@ Authorization: Bearer <로그인 응답의 data.accessToken>
 여섯 업무 서비스는 임시 PostgreSQL에서 Gradle 테스트와 빌드를 진행합니다. Jenkins는 이미지를 Amazon ECR에 올리고 [AWS Systems Manager(SSM)로 배포 명령](resources/erp/deploy-dev.sh)을 보냅니다. 개발 서버에서는 한 번에 한 서비스만 전환합니다.
 
 1. **전환 전**에 새 슬롯을 기동하고 API를 검사합니다. 통과하면 Nginx가 새 요청을 해당 슬롯으로 보냅니다.
-2. **전환 직후**에 공개 HTTPS 경로로 요청해 응답과 슬롯을 확인합니다. 이 검사에 실패하면 이전 슬롯으로 복원하고 다시 검사합니다.
+2. **전환 직후**에 공개 HTTPS 경로로 요청해 응답과 슬롯을 확인합니다. 검사에 실패하면 이전 슬롯으로 복원하고 다시 검사합니다. 단, DNS 조회 실패로 응답을 확인할 수 없다면 두 슬롯을 유지하고 배포 확정을 보류합니다.
 3. **Gateway 배포**에서는 Jenkins가 [로그인 CORS 사전 요청](ci/check-cors.cjs)과 [Swagger 실행](ci/check-swagger.cjs)을 차례로 검사합니다. 두 검사가 모두 통과해야 배포를 확정합니다.
 4. **확정 시** 기존 Nginx 연결 처리가 끝나면 이미지 식별값(digest)을 기록하고 이전 슬롯을 중지합니다.
 
@@ -228,6 +228,8 @@ Authorization: Bearer <로그인 응답의 data.accessToken>
 <summary>슬롯 확인, CORS와 Swagger 검사 기준</summary>
 
 **슬롯 확인 GET**은 HTTP 200과 대상 슬롯 헤더가 함께 있어야 통과합니다. 슬롯이 다르거나 502·503·504 또는 일시적인 연결 오류가 발생하면 1초 간격으로 최대 15회 확인합니다(첫 요청 포함).
+
+**DNS 조회 실패**가 발생하면 공개 API 요청은 1초 간격으로 최대 3회 시도합니다. 슬롯 확인 중에는 15회 한도 안에서 DNS 실패가 3회 쌓이면 멈춥니다. Jenkins의 CORS와 Swagger 검사는 DNS 오류가 난 요청을 0.5초, 1초 뒤에 재시도합니다. [DNS 복구 후 배포 이어가기](https://github.com/Hyundai-Autoever-4th-ERP/infra/wiki/jenkins-deployment-recovery#dns-조회가-실패하면)
 
 **CORS 검사**는 공개 Swagger의 응답 슬롯을 기준으로 세 출처의 `OPTIONS /api/auth/login` 요청을 재현합니다. 이 검사에는 계정 정보나 쿠키를 보내지 않습니다.
 
@@ -261,7 +263,7 @@ Authorization: Bearer <로그인 응답의 data.accessToken>
 
 슬롯 전환이 중단됐다면 기존 SSM 명령이 끝난 뒤 [수동 배포 작업](Jenkinsfile.dev)에서 중단된 `SERVICE`를 선택합니다. `REVISION`은 비우고 아래 옵션 중 하나만 켭니다.
 
-- **도메인** · `RECOVER_DOMAIN`은 전환 확정 중이면 확정을 마무리하고, 준비·복원 중이면 이전 슬롯으로 되돌립니다.
+- **도메인** · `RECOVER_DOMAIN`은 공개 검사 대기 중이면 새 슬롯을 다시 검사합니다. 전환 확정 중이면 확정을 마무리하고, 준비·복원 중이면 이전 슬롯으로 되돌립니다.
 - **Gateway** · `RECHECK_GATEWAY`는 검증 대기 중인 슬롯을 확인하고 CORS와 Swagger 검사를 이어갑니다.
 
 [Jenkins 메시지별 복구와 재시도](https://github.com/Hyundai-Autoever-4th-ERP/infra/wiki/jenkins-deployment-recovery) · [배포 판정과 Sales API 검증 범위](https://github.com/Hyundai-Autoever-4th-ERP/infra/wiki/service-rollback)

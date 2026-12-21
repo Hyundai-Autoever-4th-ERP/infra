@@ -1,4 +1,4 @@
-const { chromium, request } = require('playwright');
+const { setTimeout: sleep } = require('node:timers/promises');
 const assert = require('node:assert/strict');
 
 const base = process.env.DEV_GATEWAY_URL || 'https://cog-erp.duckdns.org';
@@ -11,15 +11,34 @@ const lists = [
   { docs: '/docs/notification', path: '/api/notifications', legacy: '/api/v1/notifications' },
 ];
 
+function dnsCode(error) {
+  const message = error?.message || '';
+  return message.match(/(?:getaddrinfo |net::)(ENOTFOUND|EAI_AGAIN|ERR_NAME_NOT_RESOLVED|ERR_NAME_RESOLUTION_FAILED|ERR_DNS_[A-Z0-9_]+)\b/)?.[1];
+}
+
+async function retryDns(label, run, delays = [500, 1000]) {
+  for (let i = 0; ; i++) {
+    try {
+      return await run();
+    } catch (error) {
+      const code = dnsCode(error);
+      if (!code) throw error;
+      console.error('Swagger ' + label + ' phase=dns attempt=' + (i + 1) + ' error=' + code);
+      if (i >= delays.length) throw new Error('DNS unavailable during ' + label);
+      await sleep(delays[i]);
+    }
+  }
+}
+
 async function login(client) {
   const employeeNumber = process.env.HQ_STAFF_EMPLOYEE_NUMBER;
   const password = process.env.HQ_STAFF_PASSWORD;
   assert.ok(employeeNumber && password, 'Missing HQ_STAFF login credentials');
-  const response = await client.post('/api/auth/login', {
+  const response = await retryDns('login', () => client.post('/api/auth/login', {
     data: { employeeNumber, password },
     maxRedirects: 0,
     timeout: 10000,
-  }).catch(() => { throw new Error('Could not reach Auth login'); });
+  })).catch(() => { throw new Error('Could not reach Auth login'); });
   assert.equal(response.status(), 200, 'HQ_STAFF login failed (HTTP ' + response.status() + ')');
   const body = await response.json().catch(() => { throw new Error('Invalid Auth login response'); });
   const user = body.data ?? body;
@@ -75,47 +94,72 @@ async function execute(page, token, { docs, path, legacy }) {
   console.log('Swagger Execute: GET ' + path + ' 200');
 }
 
-async function checkSwagger() {
-  const client = await request.newContext({ baseURL: base });
-  let token;
+async function browserList(browser, token, list) {
+  const page = await browser.newPage();
+  // Swagger can lose its specification or a script before the Playwright locator times out.
+  let dnsFailure;
+  page.on('requestfailed', req => {
+    const code = dnsCode({ message: req.failure()?.errorText });
+    if (code && new URL(req.url()).origin === new URL(base).origin) {
+      dnsFailure = new Error('net::' + code);
+    }
+  });
   try {
-    token = await login(client);
+    await execute(page, token, list);
+  } catch (error) {
+    if (dnsFailure || dnsCode(error)) throw dnsFailure || error;
+    assert.ok(browser.isConnected() && !page.isClosed());
+    console.error('Swagger ' + list.docs + ' browser check failed');
+    return false;
+  } finally {
+    await page.close();
+  }
+  return true;
+}
+
+async function verifyList(browser, client, token, list) {
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    if (await retryDns(list.path, () => browserList(browser, token, list))) return true;
+    // Only two reproducible UI failures with healthy dependencies justify rollback.
+    const direct = await retryDns('list recheck', () => client.get(list.legacy +
+      (list.docs === '/docs/sales' ? '?size=10' : '?size=1'), {
+      headers: { Authorization: 'Bearer ' + token }, maxRedirects: 0, timeout: 10000,
+    }));
+    await checkList(direct);
+    for (const path of ['/swagger-ui/index.html', list.docs]) {
+      const response = await retryDns(path, () => client.get(path, { maxRedirects: 0, timeout: 10000 }));
+      assert.equal(response.status(), 200);
+    }
+  }
+  return false;
+}
+
+async function checkSwagger() {
+  const { chromium, request } = require('playwright');
+  const client = await request.newContext({ baseURL: base });
+  try {
+    const token = await login(client);
+    const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
+    try {
+      for (const list of lists) {
+        if (!await verifyList(browser, client, token, list)) {
+          process.exitCode = 42;
+          return;
+        }
+      }
+    } finally {
+      await browser.close();
+    }
   } finally {
     await client.dispose();
   }
-  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
-  try {
-    for (const list of lists) {
-      for (let attempt = 1; attempt <= 2; attempt++) {
-        const page = await browser.newPage();
-        try {
-          await execute(page, token, list);
-          break;
-        } catch (error) {
-          console.error(list.docs, error.message);
-          // A failing browser or unavailable service cannot establish a Gateway regression.
-          assert.ok(browser.isConnected() && !page.isClosed());
-          const direct = await page.request.get(base + list.legacy + (list.docs === '/docs/sales' ? '?size=10' : '?size=1'), {
-            headers: { Authorization: 'Bearer ' + token },
-            maxRedirects: 0,
-            timeout: 10000,
-          }).catch(() => { throw new Error('Could not reach list during recheck'); });
-          await checkList(direct);
-          for (const path of ['/swagger-ui/index.html', list.docs]) {
-            const response = await page.request.get(base + path);
-            assert.equal(response.status(), 200);
-          }
-          if (attempt === 2) {
-            process.exitCode = 42;
-            return;
-          }
-        } finally {
-          await page.close();
-        }
-      }
-    }
-  } finally {
-    await browser.close();
-  }
 }
-checkSwagger().catch(error => { console.error(error); process.exitCode = 1; });
+
+module.exports = { retryDns, login, verifyList };
+if (!module.parent) {
+  checkSwagger().catch(error => {
+    // Playwright exceptions may contain request headers.
+    console.error('Swagger verification incomplete:', error.name);
+    process.exitCode = 1;
+  });
+}

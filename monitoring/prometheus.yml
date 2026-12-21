@@ -44,7 +44,7 @@ scrape_configs:
         replacement: '127.0.0.1:19115'
     metric_relabel_configs:
       - source_labels: [__name__]
-        regex: 'probe_success|probe_duration_seconds|probe_http_status_code|probe_ssl_earliest_cert_expiry'
+        regex: 'probe_success|probe_duration_seconds|probe_http_duration_seconds|probe_http_status_code|probe_ssl_earliest_cert_expiry'
         action: keep
   - job_name: node
     static_configs:

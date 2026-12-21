@@ -8,7 +8,7 @@ const origins = [
   { name: 'develop', origin: 'https://erp-frontend-git-develop-heui-jeong-wu.vercel.app' },
   { name: 'denied', origin: 'https://erp-cors-denied.vercel.app', denied: true },
 ];
-const transient = new Set(['EAI_AGAIN', 'ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'ETIMEDOUT', 'ENETUNREACH', 'EHOSTUNREACH']);
+const transient = new Set(['EAI_AGAIN', 'ENOTFOUND', 'ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'ETIMEDOUT', 'ENETUNREACH', 'EHOSTUNREACH']);
 const rolloutFailure = 42;
 
 function request(url, origin, timeout, trace) {

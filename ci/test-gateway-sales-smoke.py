@@ -3,10 +3,12 @@ import json
 import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 from threading import Thread
 import unittest
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "deploy/check-dev-api.sh"
 ROUTES = {
@@ -105,6 +107,31 @@ class SalesSmoke(unittest.TestCase):
         env = dict(os.environ, ERP_SMOKE_BASE="http://127.0.0.1:%d" % self.server.server_port,
                    ERP_SMOKE_EXPECTED_SLOT=slot, ERP_EXPECT_EMPTY_SALES=str(allow_empty).lower())
         return subprocess.run(["sh", str(self.script), domain], env=env, capture_output=True, text=True)
+
+    def test_only_preconnect_dns_failure_retries_login(self):
+        root = self.script.parent
+        wrapper = root / "curl"
+        wrapper.write_text("""#!/bin/sh
+set -eu
+case "$*" in
+    *"$MATCH"*)
+        echo attempt >> "$COUNT"
+        if [ "$(wc -l < "$COUNT")" -le "$FAILURES" ]; then exit "$FAIL_CODE"; fi ;;
+esac
+exec "$REAL_CURL" "$@"
+""")
+        wrapper.chmod(0o755)
+        count = root / "count"
+        for path in ("/api/auth/login", "/docs/item", "/api/v1/items"):
+            for code, failures, attempts, result in ((6, 2, 3, 0), (6, 3, 3, 75), (28, 1, 1, 1)):
+                with self.subTest(path=path, code=code, failures=failures):
+                    count.write_text("")
+                    with patch.dict(os.environ, PATH=str(root)+":"+os.environ["PATH"], REAL_CURL=shutil.which("curl"),
+                                    MATCH=path, COUNT=str(count), FAIL_CODE=str(code), FAILURES=str(failures)):
+                        response = self.check("erp-item")
+                    self.assertEqual(response.returncode, result, response.stderr)
+                    self.assertEqual(len(count.read_text().splitlines()), attempts)
+                    self.assertNotIn("secret-", response.stderr + response.stdout)
 
     def test_dedicated_accounts_are_required(self):
         self.server.pending = True

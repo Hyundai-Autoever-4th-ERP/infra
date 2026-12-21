@@ -6,6 +6,8 @@ import io
 import json
 import os
 from pathlib import Path
+import socket
+import ssl
 import sys
 import tempfile
 import unittest
@@ -47,8 +49,13 @@ class WatchTest(unittest.TestCase):
         self.mail = self.services["sns"].publish
         self.metrics = self.services["cloudwatch"].put_metric_data
 
-    def run_check(self, now, ok=True):
-        with patch.object(watch, "probe", return_value=ok), redirect_stdout(io.StringIO()):
+    def run_check(self, now, reason=None):
+        with patch.object(watch, "probe", return_value=reason):
+            return self.scan(now)
+
+    def scan(self, now):
+        self.logs = io.StringIO()
+        with redirect_stdout(self.logs):
             result = watch.watch(self.services.get, now)
         self.ssm.get_parameter.side_effect = None
         self.ssm.get_parameter.return_value = dict(Parameter=self.ssm.put_parameter.call_args.kwargs)
@@ -70,8 +77,8 @@ class WatchTest(unittest.TestCase):
         self.assertIn("복구", self.mail.call_args.kwargs["Subject"])
 
     def test_21h_stop_does_not_report_recovery_or_overlapping_host_failure(self):
-        self.run_check(NOW, False)
-        self.run_check(NOW+MIN, False)
+        self.run_check(NOW, "DNS 오류")
+        self.run_check(NOW+MIN, "DNS 오류")
         self.assertEqual(self.mail.call_count, 3)
         self.run_check(NOW+15*MIN)  # Still running at 21:00 as the shutdown begins.
         for node in self.nodes:
@@ -84,27 +91,72 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(self.mail.call_count, 3)
 
     def test_two_consecutive_failures_single_recovery_and_no_duplicate_scan(self):
-        self.run_check(NOW, False)
-        self.assertEqual(self.run_check(NOW, False), {"duplicate": True})
+        self.assertEqual(self.run_check(NOW, "DNS 오류")["ERP"], "failed")
+        self.assertEqual(self.run_check(NOW, "DNS 오류"), {"duplicate": True})
+        self.ssm.put_parameter.assert_called_once()
         self.mail.assert_not_called()
-        self.run_check(NOW+MIN, False)
-        self.run_check(NOW+2*MIN, False)
-        self.run_check(NOW+3*MIN)
+        self.run_check(NOW+MIN, "TLS 오류")
+        self.run_check(NOW+2*MIN, "HTTP 503")
+        self.assertEqual(self.mail.call_count, 3)
+        for call in self.mail.call_args_list:
+            self.assertIn("TLS 오류", call.kwargs["Message"])
+            self.assertNotIn("DNS 오류", call.kwargs["Message"])
+        self.assertEqual(self.run_check(NOW+3*MIN)["ERP"], "ok")
         self.run_check(NOW+4*MIN)
         self.assertEqual(self.mail.call_count, 6)
+        for call in self.mail.call_args_list[3:]:
+            self.assertIn("복구", call.kwargs["Subject"])
+            self.assertNotIn("최근 점검 결과", call.kwargs["Message"])
         self.assertTrue(all(c.kwargs["TopicArn"] == TOPIC for c in self.mail.call_args_list))
+
+    def test_failure_mail_identifies_stage_without_exposing_exception_or_body(self):
+        cases = [
+            (socket.gaierror, 200, "DNS 조회"),
+            (ssl.SSLCertVerificationError, 200, "TLS 인증서"),
+            (ssl.SSLError, 200, "TLS 통신"),
+            (ConnectionRefusedError, 200, "TCP 연결"),
+            (TimeoutError, 200, "연결 시간"),
+            (None, 503, "HTTP 503"),
+            (None, 200, "HTTP 200"),
+        ]
+        for error, status, expected in cases:
+            with self.subTest(expected), patch.object(watch.http.client, "HTTPSConnection") as conn:
+                self.ssm.get_parameter.side_effect = FileNotFoundError
+                self.mail.reset_mock()
+                erp = Mock()
+                healthy = Mock()
+                healthy.getresponse.return_value.status = 200
+                healthy.getresponse.return_value.read.return_value = b"Grafana Jenkins"
+                conn.side_effect = lambda host, timeout: erp if host == "cog-erp.duckdns.org" else healthy
+                erp.connect.side_effect = error("private-detail") if error else None
+                response = erp.getresponse.return_value
+                response.status = status
+                response.read.return_value = b"private-detail"
+                self.assertEqual(self.scan(NOW)["ERP"], "failed")
+                self.mail.assert_not_called()
+                self.scan(NOW+MIN)
+                self.mail.assert_called_once()
+                mail = self.mail.call_args.kwargs
+                self.assertEqual(mail["Subject"], "[ERP 장애] ERP HTTPS")
+                self.assertIn(expected, mail["Message"])
+                self.assertNotIn("private-detail", str(mail))
+                self.assertNotIn("private-detail", self.logs.getvalue())
+                self.assertNotIn("private-detail", self.ssm.put_parameter.call_args.kwargs["Value"])
+                self.assertEqual(erp.close.call_count, 2)
+                self.run_check(NOW+2*MIN)
+                self.assertEqual(self.mail.call_args.kwargs["Subject"], "[ERP 복구] ERP HTTPS")
 
     def test_https_status_and_service_marker_required(self):
         with patch.object(watch.http.client, "HTTPSConnection") as conn:
             response = conn.return_value.getresponse.return_value
             response.read.return_value = b"Grafana"
             response.status = 302
-            self.assertFalse(watch.probe("cog-monitor", "/login", b"grafana"))
+            self.assertIn("HTTP 302", watch.probe("cog-monitor", "/login", b"grafana"))
             response.status = 200
-            self.assertFalse(watch.probe("cog-jenkins", "/login", b"jenkins"))
-            self.assertTrue(watch.probe("cog-monitor", "/login", b"grafana"))
+            self.assertIn("HTTP 200", watch.probe("cog-jenkins", "/login", b"jenkins"))
+            self.assertIsNone(watch.probe("cog-monitor", "/login", b"grafana"))
             conn.return_value.request.side_effect = TimeoutError
-            self.assertFalse(watch.probe("cog-monitor", "/login", b"grafana"))
+            self.assertIn("응답 시간", watch.probe("cog-monitor", "/login", b"grafana"))
 
     def test_one_day_retention_still_requires_snapshot_and_restore_point(self):
         self.db.update(BackupRetentionPeriod=1, LatestRestorableTime=None)
