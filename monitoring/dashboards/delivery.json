@@ -6,7 +6,7 @@
     "delivery"
   ],
   "schemaVersion": 41,
-  "version": 2,
+  "version": 3,
   "timezone": "Asia/Seoul",
   "refresh": "30s",
   "time": {
@@ -251,6 +251,122 @@
         },
         "overrides": []
       }
+    },
+    {
+      "id": 7,
+      "title": "수신함 변경 신호 전송 결과",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "erp-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(result) (increase(erp_sse_changed_total[5m]))",
+          "legendFormat": "{{result}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "description": "최근 5분간 SSE changed 신호를 연결에 쓴 결과다. 브라우저가 목록을 다시 조회했는지는 별도로 확인한다."
+    },
+    {
+      "id": 8,
+      "title": "마지막 수신함 변경부터 신호 전송까지",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "erp-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by(le) (rate(erp_sse_change_delay_seconds_bucket[5m])))",
+          "legendFormat": "p95"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "description": "한 번에 여러 변경을 알릴 때는 가장 최근 DB 변경 시각을 기준으로 한다. 전송이 없으면 값이 비어 있다."
+    },
+    {
+      "id": 9,
+      "title": "수신함 변경 조회 실패",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "erp-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(erp_sse_poll_failures_total[5m]))",
+          "legendFormat": "5분간 실패"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "description": "연결된 직원의 수신함 변경 번호를 읽지 못한 횟수다."
+    },
+    {
+      "id": 10,
+      "title": "수신함 변경 조회 후 경과 시간",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "erp-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(time() - (erp_sse_poll_last_success_timestamp_seconds > 0)) and on(service) (erp_sse_active > 0)",
+          "legendFormat": "{{service}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "description": "연결이 있고 조회가 한 번 이상 성공한 경우에만 표시한다."
     }
   ],
   "annotations": {

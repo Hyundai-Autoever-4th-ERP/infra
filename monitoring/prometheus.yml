@@ -28,6 +28,24 @@ scrape_configs:
       - source_labels: [__name__]
         regex: 'erp_.*|process_cpu_usage|jvm_memory_used_bytes'
         action: keep
+  - job_name: application
+    follow_redirects: false
+    http_headers:
+      X-Metrics-Key:
+        files: [/run/secrets/app-metrics-key]
+    static_configs:
+      - targets: ["127.0.0.1:19116"]
+        labels: {service: item}
+      - targets: ["127.0.0.1:19116"]
+        labels: {service: notification}
+    relabel_configs:
+      - source_labels: [service]
+        target_label: __metrics_path__
+        replacement: '/$1'
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'erp_sse_.*|erp_notification_delivery_seconds_(bucket|count|sum)|hikaricp_connections_pending|hikaricp_connections_acquire_seconds_(bucket|count|sum)|http_server_requests_seconds_(bucket|count|sum)'
+        action: keep
   - job_name: service
     metrics_path: /probe
     params:

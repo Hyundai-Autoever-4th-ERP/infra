@@ -1,6 +1,6 @@
 """Offline tests for external health probes, the KST stop window, and deployment boundaries."""
 from contextlib import redirect_stdout
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import importlib.util
 import io
 import json
@@ -26,6 +26,8 @@ def load(name):
 watch, setup = load("external-watch"), load("external-setup")
 NOW = datetime(2026, 12, 16, 20, 45, tzinfo=watch.KST)
 MIN = timedelta(minutes=1)
+STOP = NOW.replace(hour=21, minute=0)
+START = STOP + timedelta(hours=12)
 ACCOUNT = "123456789012"
 TOPIC = f"arn:aws:sns:ap-northeast-2:{ACCOUNT}:erp-dev-monitoring-alerts"
 HOSTS = {"dev": "i-111", "jenkins": "i-222"}
@@ -61,34 +63,118 @@ class WatchTest(unittest.TestCase):
         self.ssm.get_parameter.return_value = dict(Parameter=self.ssm.put_parameter.call_args.kwargs)
         return result
 
-    def test_only_manual_start_arms_host_and_unexpected_stop_notifies_once(self):
-        self.nodes[0]["State"]["Name"] = "stopped"
-        self.assertEqual(self.run_check(NOW)["dev"], "idle")
-        self.mail.assert_not_called()
-        self.nodes[0].update(State=dict(Name="running"), LaunchTime=NOW)
-        self.assertEqual(self.run_check(NOW+MIN)["dev"], "starting")
-        self.nodes[0]["State"]["Name"] = "stopped"
-        self.run_check(NOW+2*MIN)
-        self.run_check(NOW+3*MIN)
-        self.assertEqual(self.mail.call_count, 1)
-        self.nodes[0]["State"]["Name"] = "running"
-        self.run_check(NOW+4*MIN)
-        self.assertEqual(self.mail.call_count, 2)
-        self.assertIn("복구", self.mail.call_args.kwargs["Subject"])
+    def subjects(self):
+        return [call.kwargs["Subject"] for call in self.mail.call_args_list]
 
-    def test_21h_stop_does_not_report_recovery_or_overlapping_host_failure(self):
-        self.run_check(NOW, "DNS 오류")
-        self.run_check(NOW+MIN, "DNS 오류")
+    def test_dev_stop_on_first_scan_and_overnight_alarms_survive_21h(self):
+        self.nodes[0]["State"]["Name"] = "stopped"
+        self.assertEqual(self.run_check(STOP-MIN)["dev"], "stopped")
+        self.nodes[1]["State"]["Name"] = "stopping"
+        self.run_check(STOP)
+        self.nodes[1]["State"]["Name"] = "stopped"
+        self.run_check(STOP+10*MIN)
+        self.run_check(START-MIN)
+        self.assertEqual(self.subjects(), ["[ERP 장애] 개발 EC2"])
+        self.nodes[0].update(State=dict(Name="running"), LaunchTime=START)
+        self.assertEqual(self.run_check(START)["dev"], "starting")
+        self.assertEqual(self.run_check(START+5*MIN)["ERP"], "ok")
+        self.assertEqual(self.subjects(), ["[ERP 장애] 개발 EC2", "[ERP 복구] 개발 EC2"])
+
+    def test_normal_day_and_night_no_gap_in_public_monitoring(self):
+        # Minute-by-minute simulation from before the scheduled stop through the next morning.
+        for minute in range(-1, 731):
+            now = STOP + minute*MIN
+            if minute == 0:
+                self.nodes[1]["State"]["Name"] = "stopping"
+            if minute == 1:
+                self.nodes[1]["State"]["Name"] = "stopped"
+            if minute == 720:
+                self.nodes[1].update(State=dict(Name="pending"), LaunchTime=START)
+            if minute == 722:
+                self.nodes[1]["State"]["Name"] = "running"
+            self.db["LatestRestorableTime"] = now
+            result = self.run_check(now)
+            self.assertEqual((result["ERP"], result["Grafana"], result["backup"]), ("ok", "ok", "ok"))
+            self.assertEqual(result["Jenkins"], "skipped" if 0 <= minute < 730 else "ok")
+        self.mail.assert_not_called()
+
+    def test_dev_stops_at_2110_and_jenkins_stays_stopped_after_0910(self):
+        self.run_check(STOP-MIN)
+        self.nodes[1]["State"]["Name"] = "stopped"
+        self.run_check(STOP)
+        self.nodes[0]["State"]["Name"] = "stopped"
+        self.run_check(STOP+10*MIN)
+        self.assertEqual(self.subjects(), ["[ERP 장애] 개발 EC2"])
+        self.assertEqual(self.run_check(START+9*MIN)["jenkins"], "starting")
+        self.assertEqual(self.subjects(), ["[ERP 장애] 개발 EC2"])
+        self.assertEqual(self.run_check(START+10*MIN)["jenkins"], "stopped")
+        self.run_check(START+11*MIN)
+        self.assertEqual(self.subjects(), ["[ERP 장애] 개발 EC2", "[ERP 장애] Jenkins EC2"])
+        self.nodes[1].update(State=dict(Name="running"), LaunchTime=START+12*MIN)
+        self.assertEqual(self.run_check(START+12*MIN)["jenkins"], "starting")
+        self.assertEqual(self.run_check(START+17*MIN)["Jenkins"], "ok")
+        self.assertEqual(self.subjects()[-1], "[ERP 복구] Jenkins EC2")
         self.assertEqual(self.mail.call_count, 3)
-        self.run_check(NOW+15*MIN)  # Still running at 21:00 as the shutdown begins.
-        for node in self.nodes:
-            node["State"]["Name"] = "stopping"
-        self.run_check(NOW+16*MIN)
+
+    def test_early_jenkins_stop_is_not_reported_as_recovered_at_21h(self):
+        self.nodes[1]["State"]["Name"] = "stopped"
+        self.run_check(STOP-2*MIN)
+        self.run_check(STOP-MIN)
+        self.run_check(STOP)
+        self.run_check(STOP+10*MIN)
+        self.assertEqual(self.subjects(), ["[ERP 장애] Jenkins EC2"])
+
+    def test_jenkins_overrun_across_midnight_and_late_stop(self):
+        self.run_check(STOP+9*MIN)
+        self.mail.assert_not_called()
+        result = self.run_check((STOP+10*MIN).astimezone(timezone.utc))
+        self.assertEqual((result["jenkins"], result["Jenkins"]), ("running", "skipped"))
+        self.assertIn("21:10 (한국 시간)", self.mail.call_args.kwargs["Message"])
+        self.run_check(STOP+180*MIN)
+        self.assertEqual(self.subjects(), ["[ERP 장애] Jenkins EC2 예약 종료"])
+        self.nodes[1]["State"]["Name"] = "stopped"
+        self.run_check(STOP+181*MIN)
+        self.run_check(STOP+182*MIN)
+        self.assertEqual(self.subjects(), ["[ERP 장애] Jenkins EC2 예약 종료", "[ERP 복구] Jenkins EC2 예약 종료"])
+        self.assertIn("중지됐습니다", self.mail.call_args.kwargs["Message"])
+
+    def test_schedule_change_never_creates_a_false_jenkins_recovery(self):
+        self.run_check(STOP-2*MIN, "DNS 오류")
+        self.run_check(STOP-MIN, "DNS 오류")
+        self.run_check(STOP)
+        self.assertEqual(self.subjects()[3:], ["[ERP 복구] ERP HTTPS", "[ERP 복구] Grafana HTTPS"])
+        self.run_check(STOP+10*MIN)
+        self.assertEqual(self.subjects()[-1], "[ERP 장애] Jenkins EC2 예약 종료")
+        self.run_check(START+10*MIN)
+        self.assertEqual(self.mail.call_count, 6)
+
+    def test_existing_v1_state_retains_dns_streak_and_backup_metadata(self):
+        state = {"version": "erp-external-watch-v1", "last": int((STOP-MIN).timestamp()),
+                 "armed": ["dev", "jenkins"], "cycle": "old", "failures": {"ERP HTTPS": 1, "Jenkins HTTPS": 2},
+                 "backup_checked_at": int((STOP-2*MIN).timestamp())}
+        self.ssm.get_parameter.side_effect = None
+        self.ssm.get_parameter.return_value = dict(Parameter=dict(Value=json.dumps(state)))
         self.db["DBInstanceStatus"] = "stopped"
-        self.assertEqual(self.run_check(NOW+25*MIN)["backup"], "skipped-stopped")
-        self.assertEqual(self.metrics.call_args.kwargs["MetricData"], [dict(MetricName="ExternalWatchCompleted", Value=1)])
-        self.run_check(NOW+750*MIN)
-        self.assertEqual(self.mail.call_count, 3)
+        self.run_check(STOP, "DNS 오류")
+        self.assertEqual(self.subjects(), ["[ERP 장애] ERP HTTPS", "[ERP 장애] 개발 RDS"])
+        saved = json.loads(self.ssm.put_parameter.call_args.kwargs["Value"])
+        self.assertNotIn("armed", saved)
+        self.assertNotIn("cycle", saved)
+        self.assertNotIn("Jenkins HTTPS", saved["failures"])
+        self.assertEqual(saved["backup_checked_at"], state["backup_checked_at"])
+
+    def test_rds_stop_has_its_own_alert_without_an_invented_backup_result(self):
+        self.nodes[1]["State"]["Name"] = "stopped"
+        for i, status in enumerate(("stopping", "stopped", "starting")):
+            self.db["DBInstanceStatus"] = status
+            self.assertEqual(self.run_check(STOP+i*MIN)["backup"], "skipped-"+status)
+            self.assertEqual(self.metrics.call_args.kwargs["MetricData"], [dict(MetricName="ExternalWatchCompleted", Value=1)])
+        self.assertEqual(self.subjects(), ["[ERP 장애] 개발 RDS"])
+        self.db.update(DBInstanceStatus="available", BackupRetentionPeriod=0)
+        self.assertEqual(self.run_check(STOP+3*MIN)["backup"], "stale")
+        self.assertEqual(self.metrics.call_args.kwargs["MetricData"][-1]["Value"], 1)
+        self.run_check(STOP+4*MIN)
+        self.assertEqual(self.subjects(), ["[ERP 장애] 개발 RDS", "[ERP 복구] 개발 RDS"])
 
     def test_two_consecutive_failures_single_recovery_and_no_duplicate_scan(self):
         self.assertEqual(self.run_check(NOW, "DNS 오류")["ERP"], "failed")

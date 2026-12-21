@@ -16,7 +16,8 @@ from urllib.parse import urlencode
 OUTPUT = Path("/var/lib/erp-metrics/stack-watch.prom")
 STATE = Path("/var/lib/erp-stack-watch/docker.json")
 DOMAINS = ("cog-erp.duckdns.org", "cog-monitor.duckdns.org", "cog-jenkins.duckdns.org")
-NAME = re.compile(r"erp-(dev|logs|monitoring)-[a-z0-9-]{1,80}")
+NAME = re.compile(r"erp-(dev|logs|monitoring|relays)-[a-z0-9-]{1,80}")
+RELAYS = {f"erp-relays-{s}-1": s for s in ("sales", "inventory", "procurement")}
 FAILURES = (OSError, ValueError, KeyError, IndexError, TypeError,
             subprocess.SubprocessError, http.client.HTTPException)
 
@@ -121,6 +122,17 @@ def expiry(domain):
             return ssl.cert_time_to_seconds(tls.getpeercert()["notAfter"])
 
 
+def last_poll(log, now):
+    # Only accept the numeric timestamp emitted by our relay health check.
+    history = json.loads(log) or []
+    if not history:
+        return 0
+    value = history[-1].get("Output", "").strip()
+    if not re.fullmatch(r"[0-9]{1,10}", value) or int(value) > now + 5:
+        return 0
+    return int(value)
+
+
 def docker(now):
     # RestartCount is scoped to a container ID. Recreating a slot is not a crash.
     rows = command("docker", "ps", "-a", "--no-trunc", "--format", "{{.ID}} {{.Names}}")
@@ -129,19 +141,24 @@ def docker(now):
     if not ids:
         raise ValueError("No ERP containers")
     details = command("docker", "inspect", "--type", "container", "--format",
-                      "{{.Id}} {{.Name}} {{.RestartCount}} {{.State.StartedAt}}", *ids)
+                      "{{.Id}} {{.Name}} {{.RestartCount}} {{.State.StartedAt}} {{.State.Status}} "
+                      '{{if and .Config.Labels (eq (index .Config.Labels "com.docker.compose.project") "erp-relays") (index .State "Health")}}'
+                      "{{json .State.Health.Log}}{{else}}null{{end}}", *ids)
     saved = json.loads(STATE.read_text()) if STATE.exists() else {}
     previous = saved.get("counts", {})
     cutoff = now - 300
     restarts = [r for r in saved.get("restarts", []) if cutoff < r[0] <= now]
     counts = {}
     names = set()
+    relays = {}
     for row in details.splitlines():
-        cid, path, count, started = row.split()
+        cid, path, count, started, status, health = row.split(maxsplit=5)
         name = path.lstrip("/")
         if not NAME.fullmatch(name) or cid not in ids:
             continue
         names.add(name)
+        if name in RELAYS:
+            relays[name] = (int(status == "running"), last_poll(health, now))
         counts[cid] = int(count)
         if counts[cid]:
             stamp = int(datetime.fromisoformat(started.split(".")[0].rstrip("Z") + "+00:00").timestamp())
@@ -167,6 +184,10 @@ def docker(now):
         restart_counts[name] += delta
     oom_counts = Counter(name for _, name in ooms.values())
     samples = {}
+    for name, service in RELAYS.items():
+        running, stamp = relays.get(name, (0, 0))
+        samples[f'relay_running{{service="{service}"}}'] = running
+        samples[f'relay_last_poll_timestamp_seconds{{service="{service}"}}'] = stamp
     for name in sorted(names | restart_counts.keys() | oom_counts.keys()):
         samples[f'container_restarts_5m{{name="{name}"}}'] = restart_counts[name]
         samples[f'container_oom_5m{{name="{name}"}}'] = oom_counts[name]

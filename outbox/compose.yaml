@@ -1,12 +1,26 @@
 name: erp-relays
 x-env: &env
   AUTH_DB_URL: ${AUTH_DB_URL:?Set auth DB URL}
+  RELAY_POLL_FILE: /run/erp-relay/poll
   PGSSLMODE: verify-full
   PGSSLROOTCERT: /cert/rds.pem
 x-relay: &relay
   build: .
   restart: unless-stopped
   read_only: true
+  tmpfs: ["/run/erp-relay:size=64k,uid=65532,gid=65532,mode=0700,noexec,nosuid,nodev"]
+  healthcheck:
+    test:
+      - CMD-SHELL
+      - |
+        stamp=$$(stat -c %Y "$$RELAY_POLL_FILE" 2>/dev/null || echo 0)
+        echo "$$stamp"
+        age=$$(( $$(date +%s) - stamp ))
+        [ "$$age" -ge 0 ] && [ "$$age" -le 120 ]
+    interval: 15s
+    timeout: 3s
+    retries: 2
+    start_period: 20s
   mem_limit: 80m
   cpus: 0.15
   cap_drop: [ALL]

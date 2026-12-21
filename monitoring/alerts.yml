@@ -198,3 +198,33 @@ groups:
         for: 3m
         annotations:
           summary: "{{ $labels.route }} 응답 지연. 최근 5분 100건 이상에서 p95 1초 또는 p99 2.5초 초과가 3분 지속"
+  - name: internal-collection
+    rules:
+      - alert: ApplicationMetricsMissing
+        expr: |
+          (up{job="application"} == 0)
+          or (up{job="application"} unless on(service) hikaricp_connections_pending{job="application"})
+          or (up{job="application",service="notification"} unless on(service) erp_sse_active{job="application"})
+          or absent(up{job="application",service="item"})
+          or absent(up{job="application",service="notification"})
+        for: 3m
+        annotations:
+          summary: "{{ $labels.service }} 내부 지표 누락. 활성 슬롯과 지표 인증 설정 확인"
+      - alert: RelayUnavailable
+        expr: |
+          (erp_relay_running == 0)
+          or (time() - erp_relay_last_poll_timestamp_seconds > 150)
+          or (erp_relay_running unless on(service) erp_relay_last_poll_timestamp_seconds)
+          or absent(erp_relay_running{service="sales"})
+          or absent(erp_relay_running{service="procurement"})
+          or absent(erp_relay_running{service="inventory"})
+        for: 2m
+        annotations:
+          summary: "{{ $labels.service }} 알림 전송기 중단 또는 DB 조회 지연. 컨테이너 상태와 마지막 조회 시각 확인"
+      - alert: InboxPollingStalled
+        expr: |
+          (erp_sse_active{job="application"} > 0)
+          unless on(service) (time() - erp_sse_poll_last_success_timestamp_seconds{job="application"} < 60)
+        for: 2m
+        annotations:
+          summary: "SSE 연결 중 수신함 조회 지연. 알림 서비스의 DB 연결과 조회 실패 횟수 확인"

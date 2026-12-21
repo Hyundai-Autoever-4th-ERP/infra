@@ -30,6 +30,17 @@ class Collectors(unittest.TestCase):
         with self.assertRaises(ValueError):
             metrics.metric("bogus", float("nan"))
 
+    def test_relay_container_ids_are_mapped_to_bounded_names(self):
+        rows = "".join(key * 64 + " erp-relays-" + name + "-1\n" for key, name in
+                       zip("abc", ("sales", "inventory", "procurement")))
+        with patch.object(metrics.subprocess, "check_output", return_value=rows), \
+                patch.object(Path, "read_text", side_effect=FileNotFoundError):
+            labels = list(metrics.containers(500))
+        self.assertEqual(len(labels), 3)
+        for line in labels:
+            self.assertIn('name="erp-relays-', line)
+            self.assertIn('erp_container_info', line)
+
     def test_backup_state_is_never_green_when_not_checked(self):
         snapshot = dict(last=1000, checks={"backup":"pending"})
         self.assertIn("erp_rds_backup_status 1.0", list(metrics.external(snapshot, 1100)))

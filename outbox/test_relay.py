@@ -1,3 +1,6 @@
+import os
+from pathlib import Path
+import tempfile
 import unittest
 from datetime import datetime, timezone
 from unittest.mock import Mock, patch
@@ -24,6 +27,27 @@ class DeliveryTest(unittest.TestCase):
         relay.deliver(self.db, "sales", b"secret")
         self.assertEqual(publish.call_args_list[0], publish.call_args_list[1])
         self.assertEqual(publish.call_args.args[2]["recipientEmployeeNumber"], "B001")
+        self.assertEqual(self.db.execute.call_args.args[1][0], "SENT")
+
+    def test_empty_successful_poll_updates_heartbeat_but_failed_query_does_not(self):
+        with tempfile.TemporaryDirectory() as temp:
+            poll = Path(temp) / "poll"
+            with patch.dict(os.environ, RELAY_POLL_FILE=str(poll)):
+                self.db.execute.return_value.fetchone.return_value = None
+                self.assertFalse(relay.deliver(self.db, "sales", b"secret"))
+                self.assertTrue(poll.exists())
+                os.utime(poll, (1, 1))
+                self.db.execute.side_effect = relay.psycopg.OperationalError()
+                with self.assertRaises(relay.psycopg.OperationalError):
+                    relay.deliver(self.db, "sales", b"secret")
+                self.assertEqual(poll.stat().st_mtime, 1)
+
+    @patch("relay.publish")
+    def test_poll_file_failure_does_not_strand_claim(self, publish):
+        with patch.dict(os.environ, RELAY_POLL_FILE="/missing/path"), \
+                patch.object(Path, "touch", side_effect=OSError), self.assertLogs(level="WARNING"):
+            self.assertTrue(relay.deliver(self.db, "sales", b"secret"))
+        publish.assert_called_once()
         self.assertEqual(self.db.execute.call_args.args[1][0], "SENT")
 
     @patch("relay.publish")

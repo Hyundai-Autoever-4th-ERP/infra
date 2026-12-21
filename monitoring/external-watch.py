@@ -16,6 +16,18 @@ ROUTES = {
     "jenkins": [("Jenkins", "cog-jenkins", "/login", b"jenkins")],
 }
 LABELS = {"dev": "개발 EC2", "jenkins": "Jenkins EC2"}
+JENKINS_STOP = "Jenkins EC2 예약 종료"
+DATABASE = "개발 RDS"
+HOST_MESSAGES = {
+    LABELS["dev"]: ("상시 운영하는 개발 EC2가 실행 중이 아닙니다. EC2 상태와 작업 이력을 확인하세요.",
+                    "개발 EC2가 다시 실행 중입니다."),
+    LABELS["jenkins"]: ("Jenkins 운영 시간에 EC2가 실행 중이 아닙니다. 오전 9시 시작 일정과 EC2 상태를 확인하세요.",
+                        "Jenkins EC2가 실행 중입니다."),
+    JENKINS_STOP: ("오후 9시 종료 예정인 Jenkins EC2의 중지를 확인하지 못했습니다. 종료 일정과 EC2 상태를 확인하세요.",
+                   "Jenkins EC2가 중지됐습니다."),
+    DATABASE: ("상시 운영하는 개발 RDS가 중지됐거나 시작·중지 중입니다. DB 상태와 작업 이력을 확인하세요.",
+               "개발 RDS가 다시 사용 가능한 상태입니다. 백업 상태는 별도로 확인하세요."),
+}
 
 
 def probe(host, path, marker):
@@ -51,14 +63,17 @@ def probe(host, path, marker):
 def notify(sns, title, failed, now, demo=False, reason=None):
     prefix = "[훈련] " if demo else ""
     subject = prefix + ("[ERP 장애] " if failed else "[ERP 복구] ") + title
-    note = "알림 경로 확인용 모의 훈련입니다. 실제 장애는 발생하지 않았습니다." if demo else (
-        "예정된 종료 시간 외에 중지를 확인했습니다. EC2 상태와 작업 이력을 확인하세요." if failed and title.endswith("EC2")
-        else "두 번 연속 접속에 실패했습니다. 공개 주소와 서버 상태를 확인하세요." if failed
-        else "외부 감시에서 정상 동작을 다시 확인했습니다.")
-    if failed and reason:
+    if demo:
+        note = "알림 경로 확인용 모의 훈련입니다. 실제 장애는 발생하지 않았습니다."
+    elif title in HOST_MESSAGES:
+        failure, recovery = HOST_MESSAGES[title]
+        note = failure if failed else recovery
+    elif failed:
         note = f"두 번 연속 접속에 실패했습니다.\n최근 점검 결과: {reason}"
+    else:
+        note = "외부 감시에서 정상 동작을 다시 확인했습니다."
     sns.publish(TopicArn=os.environ["TOPIC"], Subject=subject,
-                Message=f"{subject}\n{now:%Y-%m-%d %H:%M} (한국 시간)\n{note}")
+                Message=f"{subject}\n{now.astimezone(KST):%Y-%m-%d %H:%M} (한국 시간)\n{note}")
 
 
 def transition(state, notices, key, failed, limit, reason=None):
@@ -74,25 +89,39 @@ def transition(state, notices, key, failed, limit, reason=None):
             notices.append((key, True, reason))
 
 
+def jenkins_schedule(status, state, notices, now):
+    """Return a scheduled status or None when the normal running checks apply."""
+    local = now.astimezone(KST)
+    daytime = 9 <= local.hour < 21
+    boundary = local.replace(hour=9 if daytime else 21, minute=0, second=0, microsecond=0)
+    if local < boundary:
+        boundary -= timedelta(days=1)
+    if state.get("last", 0) < boundary.timestamp():
+        # A schedule change does not prove that a fault from the previous window recovered.
+        for title in (LABELS["jenkins"], "Jenkins HTTPS", JENKINS_STOP):
+            state.get("failures", {}).pop(title, None)
+    if local - boundary < timedelta(minutes=10):
+        return "starting" if daytime else "idle"
+    if not daytime:
+        transition(state, notices, JENKINS_STOP, status != "stopped", 1)
+        return "running" if status == "running" else "idle"
+    return None
+
+
 def hosts(ec2, state, notices, now):
     ids = json.loads(os.environ["HOSTS"])
     response = ec2.describe_instances(Filters=[dict(Name="instance-id", Values=list(ids.values()))])
     nodes = {node["InstanceId"]: node for r in response["Reservations"] for node in r["Instances"]}
-    cutoff = now.replace(hour=21, minute=0, second=0, microsecond=0)
-    if now < cutoff:
-        cutoff -= timedelta(days=1)
-    if state.get("cycle") != cutoff.isoformat():
-        # Forget the last session without emitting false recoveries at the scheduled stop.
-        state.update(cycle=cutoff.isoformat(), armed=[], failures={})
     checks = {}
     for key, routes in ROUTES.items():
         node = nodes.get(ids[key], {})
-        running = node.get("State", {}).get("Name") == "running"
-        if key not in state["armed"]:
-            if not running or (now - cutoff < timedelta(minutes=30) and node["LaunchTime"] < cutoff):
-                checks[key] = "idle"
+        status = node.get("State", {}).get("Name")
+        if key == "jenkins":
+            planned = jenkins_schedule(status, state, notices, now)
+            if planned is not None:
+                checks[key] = planned
                 continue
-            state["armed"].append(key)
+        running = status == "running"
         transition(state, notices, LABELS[key], not running, 1)
         if not running:
             checks[key] = "stopped"
@@ -113,14 +142,17 @@ def hosts(ec2, state, notices, now):
     return checks
 
 
-def backup(rds, state, now):
+def backup(rds, state, now, notices):
     db, = rds.describe_db_instances(DBInstanceIdentifier=DB)["DBInstances"]
     status = db["DBInstanceStatus"]
     if status in ("starting", "stopping", "stopped"):
+        transition(state, notices, DATABASE, True, 1)
         state["paused"] = True
         return "skipped-" + status
-    if status in ("available", "backing-up") and state.pop("paused", False):
-        state["grace_until"] = int(now.timestamp()) + 3600
+    if status in ("available", "backing-up"):
+        transition(state, notices, DATABASE, False, 1)
+        if state.pop("paused", False):
+            state["grace_until"] = int(now.timestamp()) + 3600
     if now < FIRST_BACKUP_CHECK:
         return "pending"
     if status not in ("available", "backing-up"):
@@ -147,19 +179,22 @@ def watch(client, now):
         raise ValueError("Unexpected watchdog state")
     if now.timestamp() - state.get("last", 0) < 30:
         return {"duplicate": True}
+    # Retire the shared v1 shutdown window without losing alarms or backup verification history.
+    state.pop("cycle", None)
+    state.pop("armed", None)
     notices = []
     result = hosts(client("ec2"), state, notices, now)
-    for title, failed, reason in notices:
-        notify(client("sns"), title, failed, now, reason=reason)
     # Keep host transitions even when the independent backup check cannot run.
     state["last"] = int(now.timestamp())
     state["checks"] = result
     result["backup"] = "error"
     try:
-        result["backup"] = backup(client("rds"), state, now)
+        result["backup"] = backup(client("rds"), state, now, notices)
         if result["backup"] in ("ok", "stale"):
             state["backup_checked_at"] = state["last"]
     finally:
+        for title, failed, reason in notices:
+            notify(client("sns"), title, failed, now, reason=reason)
         ssm.put_parameter(Name=STATE, Type="String", Value=json.dumps(state, separators=(",", ":")), Overwrite=True)
     metrics = [dict(MetricName="ExternalWatchCompleted", Value=1)]
     if result["backup"] in ("ok", "stale"):
