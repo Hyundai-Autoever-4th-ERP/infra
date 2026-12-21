@@ -18,7 +18,7 @@ import time
 import unittest
 import urllib.request
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 REPO = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("bluegreen", REPO / "deploy/blue-green.py")
@@ -78,6 +78,32 @@ class RecoveryTest(unittest.TestCase):
                 probe.side_effect = RuntimeError("unhealthy")
                 bg.release("api-gateway", "", "pending", "")
                 finish.assert_called_with(tx, False)
+
+    def test_domain_acceptance_rechecks_without_second_reload(self):
+        with tempfile.TemporaryDirectory() as root, \
+                patch.object(bg, "JOURNAL", Path(root) / "transition"), \
+                patch.object(bg, "check_capacity"), patch.object(bg, "run", return_value=""), \
+                patch.object(bg, "image_of", side_effect=lambda name: "old" if "blue" in name else "new"), \
+                patch.object(bg, "active", return_value="blue"), patch.object(bg, "switch") as switch, \
+                patch.object(bg, "probe") as probe, patch.object(bg, "readiness"), patch.object(bg, "pin"):
+            svc = "erp-inventory"
+            bg.release(svc, "new", "deploy", "test")
+            switch.assert_called_once_with(svc, "green")
+            self.assertEqual(probe.call_args_list, [
+                call(svc, "blue", True, False), call(svc, "green", False, False),
+                call(svc, "green", True, False), call(svc, "green", True, False),
+            ])
+            self.assertFalse(bg.JOURNAL.exists())
+
+            switch.reset_mock()
+            probe.side_effect = [None, None, None, RuntimeError("final probe")]
+            with self.assertRaisesRegex(RuntimeError, "final probe"):
+                bg.release(svc, "new", "deploy", "test")
+            self.assertEqual(json.loads(bg.JOURNAL.read_text())["phase"], "accepting")
+            probe.side_effect = None
+            bg.release(svc, "", "pending", "none")
+            self.assertEqual(switch.call_args_list, [call(svc, "green"), call(svc, "green")])
+            self.assertFalse(bg.JOURNAL.exists())
 
     def test_item_recovery_unblocks_notification(self):
         with tempfile.TemporaryDirectory() as root:
