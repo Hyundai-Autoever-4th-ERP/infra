@@ -25,9 +25,31 @@ App의 Grafana는 로컬 18301 포트로만 제공한다. SSH 터널을 통해 �
 
 ## 알림과 DB 지표를 포함하는 회차
 
-1. App용 compose.json을 만든 직후 같은 디렉터리에서 `python3 "$P/enable-metrics.py"`를 실행한다. 생성한 metrics-token은 App에만 600으로 복사한다. 키는 실행마다 새로 생성한다. App에서 metrics.sh는 root로 실행한다.
-2. stream.seconds 설정을 지원하는 알림 이미지와 스트림의 정지 여부를 다시 검사하는 Gateway를 함께 사용한다. 이 실험에서만 연결 상한을 120초로 설정한다. 토큰 만료가 먼저 오면 그 시점에 종료한다.
-3. Grafana의 Prometheus에서 `up{job="workload"}` 두 대상이 모두 1인지 확인한다. `monitoring/dashboards/delivery.json`을 가져올 때 데이터 소스 UID는 테스트 환경의 erp-prometheus로 지정한다. 이벤트 지연은 업무 이벤트 발생 시각부터 수신자별 최초 알림함 커밋까지다. 사용자가 화면을 본 시간은 포함하지 않는다.
+App용 `compose.json`을 만든 디렉터리에서 `python3 "$P/enable-metrics.py"`를 실행한다. 새 스택마다 키를 생성하고 `metrics-token`은 App에만 권한 600으로 복사한다. App에서는 [metrics.sh](../metrics.sh)를 root로 실행한다.
+
+### 버전별 수집 기준
+
+12월 21일 교차 검증에서는 두 버전에 [같은 설정](../enable-metrics.py)을 적용했다. **부품·알림 지표는 최종 버전(B)에서만 수집할 수 있다.**
+
+| 확인 항목 | 최초 A (1·4·5회차) | 최종 B (2·3·6회차) |
+|---|---|---|
+| 실시간 알림(SSE) 연결 상한 | 25초 고정 | `NOTIFICATION_STREAM_SECONDS=120` 적용 시 120초 |
+| Gateway 수집 상태 `up{job="gateway"}` | 1 | 1 |
+| 부품·알림 수집 상태 `up{job="workload"}` | 두 서비스 모두 지표 미지원 | `item`과 `notification`이 각각 1 |
+
+두 버전 모두 액세스 토큰이 먼저 만료되면 그때 연결을 닫는다. B도 설정을 생략하면 상한은 25초다. 120초 시험에는 연결 중 계정 정지 여부를 다시 확인하는 B의 Gateway를 함께 사용한다.
+
+Grafana에서 250명 유지 구간이 끝나는 시각을 기준으로 아래 쿼리를 실행한다. 각 대상의 10분간 수집 상태 최솟값을 확인할 수 있다.
+
+```promql
+min by (job, service) (min_over_time(up[10m]))
+```
+
+A의 부품·알림에는 Prometheus 지표를 내보내는 모듈이 없어 두 대상의 `up`이 0으로 기록됐다. 이 값만으로 서비스 장애를 판단하거나 누락된 응답 시간을 0ms로 계산하지 않는다.
+
+두 버전의 응답 시간은 `events.jsonl`에서 비교한다. 업무 API는 `api`, 알림 목록 조회는 [측정 스크립트](../run.py)의 `ready`와 `changed` 이벤트를 사용한다.
+
+`monitoring/dashboards/delivery.json`을 가져올 때 데이터 소스 UID는 `erp-prometheus`로 지정한다. 이벤트 지연은 업무 이벤트가 발생해 수신자별 알림함에 처음 저장될 때까지의 시간이다. 사용자가 화면을 본 시간은 포함하지 않는다.
 
 Gateway·알림·부품만 교체한 실험은 [알림 개선 후 재검증](https://github.com/Hyundai-Autoever-4th-ERP/infra/wiki/business-load-test-results#알림-개선-후-aws-250명-재검증)이다. 12월 21일 비교에서는 판매·구매·재고도 교체했다.
 
@@ -89,7 +111,8 @@ cmp "$P/versions-2026-12-21" "$WORK/B/versions"
 
 - [생성 절차](#생성)를 따르되 전용 스택 복사본에서 **두 EC2의 종료 예약**을 확인한다. 기본 100분은 본 시험만 126분인 여섯 회차를 마치기에 짧다. 당시에는 두 호스트 모두 260분, 루트 디스크는 암호화된 gp3 20GiB(종료 시 삭제)로 설정했다. 완료 후에는 예약을 기다리지 않고 [정리](#정리)한다.
 - 서울 리전에서 App과 Client는 각각 `m7i-flex.large`(2a), PostgreSQL 17.12는 `db.t4g.micro`(2c)였다. 서브넷 그룹만으로 DB 위치가 정해지지 않으므로 생성 후 실제 가용 영역을 기록한다. RDS Enhanced Monitoring 수집 간격은 1초였다.
-- `$WORK/B`에서 `python3 "$P/sandbox.py"`를 한 번 실행하고 [생성 절차](#생성)의 `aws/prepare.py`로 공통 설정을 만든다. [지표 설정](#알림과-db-지표를-포함하는-회차)도 한 번만 적용한다. `nginx.conf`는 `$P`에서, `preflight_items.py`는 `$P/aws`에서 복사한다. `$WORK/B/password`는 Client 실행 디렉터리로 복사한다. Gateway·부품·판매·재고는 두 버전 모두 JVM GC와 safepoint 로그를 남겼다.
+- `$WORK/B`에서 `python3 "$P/sandbox.py"`를 한 번 실행하고 [생성 절차](#생성)의 `aws/prepare.py`로 공통 설정을 만든다. [지표 설정](#알림과-db-지표를-포함하는-회차)은 한 번만 적용하고, 회차마다 [버전별 수집 기준](#버전별-수집-기준)에 따라 확인한다.
+- `nginx.conf`는 `$P`에서, `preflight_items.py`는 `$P/aws`에서 복사한다. `$WORK/B/password`는 Client 실행 디렉터리로 복사한다. Gateway·부품·판매·재고는 두 버전 모두 JVM GC와 safepoint 로그를 남겼다.
 - 공통 실행기는 [infra 726645a](https://github.com/Hyundai-Autoever-4th-ERP/infra/tree/726645aefcd966ba7787a26eeeb029b49acdf8dd/performance/business)의 `run.py`, `business.js`, `report.py`를 사용했다. k6는 1.4.2였다. `prepare.py`가 생성한 **Client용 복사본**에서만 아래처럼 `ms` 뒤에 대기 시간, 기록 시각, 수신 시간을 추가했다. 두 버전 모두 API p95 계산에는 `ms`를 쓴다.
 
 ```js
