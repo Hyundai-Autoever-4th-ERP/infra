@@ -6,6 +6,19 @@ export SALES_DB_URL=test INVENTORY_DB_URL=test PROCUREMENT_DB_URL=test NOTIFICAT
 export SALES_DB_PASSWORD=test INVENTORY_DB_PASSWORD=test PROCUREMENT_DB_PASSWORD=test NOTIFICATION_DB_PASSWORD=test
 for script in prepare-app-metrics.sh activate.sh cloud-install.sh collect-outbox.sh prepare-alerting.sh verify.sh; do sh -n "$script"; done
 docker compose config --quiet
+# Docker omits host port bindings on containers attached only to internal networks.
+docker compose config --format json | docker run --rm -i python:3.13-alpine python -c '
+import json, sys
+cfg = json.load(sys.stdin)
+proxy = cfg["services"]["app-metrics"]
+assert set(proxy["networks"]) == {"metrics-loopback", "item-clients", "notify-in-gateway"}
+bridge = cfg["networks"]["metrics-loopback"]
+assert not bridge.get("internal") and not bridge.get("external")
+assert bridge.get("driver", "bridge") == "bridge"
+port, = proxy["ports"]
+assert port["host_ip"] == "127.0.0.1" and port["published"] == "19116" and port["target"] == 19116
+print("Application metrics loopback binding validated")
+'
 prom=$(docker compose config --images | grep '^prom/prometheus:')
 probe=$(docker compose config --images | grep '^prom/blackbox-exporter:')
 # The Jenkins agent and Docker daemon do not share the workspace path.

@@ -78,7 +78,7 @@ Prometheus가 [경보](alerts.yml)를 판정하면 [Alertmanager](alertmanager.y
 ## 부품과 알림 지표 확인
 
 1. 개발 EC2에서 `monitoring/prepare-app-metrics.sh`를 실행한 뒤 부품과 알림을 차례로 배포한다. 이 스크립트는 기존 키를 유지하며 앱과 수집기의 키가 다르면 중단한다.
-2. `monitoring/activate.sh`로 수집기를 적용한다. Prometheus가 키 파일을 읽어 `X-Metrics-Key`를 붙인다. 호스트의 `127.0.0.1:19116`에서 고정된 두 경로만 내부 라우터를 거쳐 현재 슬롯으로 전달한다. 공개 주소로 관리용 포트를 열지 않는다.
+2. `monitoring/activate.sh`로 수집기를 적용한다. Prometheus가 키 파일을 읽어 `X-Metrics-Key`를 붙인다. 호스트의 `127.0.0.1:19116`에서 고정된 두 경로만 내부 라우터를 거쳐 현재 슬롯으로 전달한다. 두 업무망은 Docker 내부망이므로 호스트에서 접속할 수 있도록 수집 프록시만 별도 브리지에 연결한다. 배포 후 서버에서 키 없이 `curl -i http://127.0.0.1:19116/item`을 실행하면 403이 나와야 한다. 연결이 거절되면 `docker port erp-monitoring-app-metrics-1`에서 바인딩을 확인한다.
 3. `monitoring/verify.sh`로 두 서비스의 DB 연결 대기, 알림 연결 수와 전송기 3개의 마지막 조회 시각을 확인한다. `up{job="application"}`이 0이면 라우터와 인증 설정을 확인한다. 결과 자체가 비면 Prometheus 수집 설정을 먼저 본다.
 
 [알림 지연과 DB 연결 대기](https://cog-monitor.duckdns.org/d/erp-delivery)에서 DB 저장과 SSE 변경 신호를 따로 확인한다. 연결이 없으면 변경 조회가 멈추고, 새 이벤트가 없으면 지연 시간은 비어 있다. 전송 성공은 서버가 신호를 썼다는 뜻이다. 브라우저가 실제로 목록을 갱신한 시각까지 측정하지 않는다.
