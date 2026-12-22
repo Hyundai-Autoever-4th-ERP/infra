@@ -1,6 +1,7 @@
 package erp.gateway;
 
 import com.sun.net.httpserver.HttpServer;
+import erp.gateway.routing.PublicApiPaths;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;

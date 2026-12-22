@@ -1,21 +1,27 @@
 # 서울 리전의 일회성 부하 테스트 환경
 
-도구와 로컬 저장소는 [준비 절차](../README.md)에 맞춘다. 앱 서버와 부하 발생기를 분리해 SSH 연결이 끊겨도 부하가 유지되도록 한다. 두 EC2가 같은 가용 영역에 있어 브라우저 측정값에 사무실에서 AWS로 접속할 때의 인터넷 지연은 포함되지 않는다.
+도구와 로컬 저장소는 [준비 절차](../README.md#실행-전-확인)에 맞춘다. 저장소 루트에서 `P="$PWD/performance/business"`를 설정한다. 앱 서버와 부하 발생기를 분리해 SSH 연결이 끊겨도 부하가 유지되도록 한다. 두 EC2가 같은 가용 영역에 있어 브라우저 측정값에 사무실에서 AWS로 접속할 때의 인터넷 지연은 포함되지 않는다.
 
-최초 시험은 기본 [버전 목록](../versions)을 사용한다. **12월 21일 결과를 재현하려면 스택을 만들기 전에 [교차 검증 절차](#12월-21일-교차-검증)부터 확인한다.** 두 시험은 종료 예약과 비교 대상이 다르다.
+최초 시험은 기본 [버전 목록](../environment/versions)을 사용한다. **12월 21일 결과를 재현하려면 스택을 만들기 전에 [교차 검증 절차](#12월-21일-교차-검증)부터 확인한다.** 두 시험은 종료 예약과 비교 대상이 다르다.
 
 ## 생성
 
-1. 개발 환경과 겹치지 않는 별도 스택을 만든다. `stack.json`에 서울 리전의 Ubuntu 24.04 amd64 이미지 ID, 일회용 키 페어 이름, 운영자 공인 IPv4 주소 한 개(`/32`), `erp250-lab-`으로 시작하는 새 DB 식별자, 무작위 40자리 16진수 암호를 전달한다. 암호는 권한 600인 임시 파라미터 파일로 전달한다.
+1. 개발 환경과 겹치지 않는 별도 스택을 만든다. [stack.json](stack.json)에 서울 리전의 Ubuntu 24.04 amd64 이미지 ID, 일회용 키 페어 이름, 운영자 공인 IPv4 주소 한 개(`/32`), `erp250-lab-`으로 시작하는 새 DB 식별자, 무작위 40자리 16진수 암호를 전달한다. 암호는 권한 600인 임시 파라미터 파일로 전달한다.
 2. CloudFormation 출력에서 AppPrivate, ClientPrivate와 DB 주소를 확인한다. App의 18443 포트는 Client 보안 그룹에만, 비공개 DB의 5432 포트는 두 EC2에만 허용한다. 개발 서버 인증서·시크릿·데이터를 복사하지 않는다.
-3. 로컬에서 `stage.sh`로 만든 디렉터리에 들어가 `python3 "$P/sandbox.py"`를 실행한다. 그 아래 비공개 디렉터리에서 DB 암호를 `pw`로 저장하고 `python3 "$P/aws/prepare.py" "$AppPrivate" "$DB"`를 실행한다. 테스트 전용 인증서와 키는 `cert/server.pem`, `cert/key.pem`으로 만들고 인증서의 SAN에는 AppPrivate IP를 넣는다. 생성 파일은 커밋하지 않는다.
+3. 로컬에서 `stage.sh`로 만든 디렉터리에 들어가 `python3 "$P/environment/sandbox.py"`를 실행한다. 그 아래 비공개 디렉터리에서 DB 암호를 `pw`로 저장하고 `python3 "$P/aws/prepare.py" "$AppPrivate" "$DB"`를 실행한다. 테스트 전용 인증서와 키는 `cert/server.pem`, `cert/key.pem`으로 만들고 인증서의 SAN에는 AppPrivate IP를 넣는다. 생성 파일은 커밋하지 않는다.
 
 ## 실행
 
-각 호스트의 작업 위치는 `/home/ubuntu`다. 두 호스트에서 초기 패키지 설치 완료 표시인 `/tmp/ok`를 확인한다.
+각 호스트의 작업 위치는 `/home/ubuntu`다. 두 호스트에서 초기 패키지 설치 완료 표시인 `/tmp/ok`를 확인한다. 각 호스트에서는 **아래 파일을 하위 폴더 없이 작업 디렉터리에 둔다.** [prepare.py](prepare.py)가 Client의 Python·JS 파일에 테스트 서버 주소를 반영하므로 그 복사본을 사용한다.
 
-- **Client** — `requirements.txt`와 `client.sh`를 보내 ubuntu로 `bash client.sh`를 실행한다. 생성한 Python·JS 파일과 .pgpass(권한 600), init.sql, 테스트 직원용 password, 인증서 공개 부분, `remote-run.sh`와 `db-profile.sql`을 전송한다. 새 DB인지 확인한 뒤 `PGSSLMODE=require psql -h "$DB" -U postgres -v ON_ERROR_STOP=1 -f init.sql`로 한 번만 초기화한다.
-- **App** — JAR 7개, web, outbox, nginx.conf, 변환한 compose.json, cert, app.sh를 보낸다. metrics.sh는 로컬 PostgreSQL 컨테이너 확인 줄만 제외한다. `sudo docker build -t erp250-relay outbox` 후 `sudo systemd-run --unit=erpstack bash /home/ubuntu/app.sh`를 실행한다. 기동 로그와 디스크 잔량을 확인한다.
+| 대상 | 저장소에서 가져올 파일 |
+| --- | --- |
+| Client 준비·실행 | [requirements.txt](../requirements.txt), [client.sh](hosts/client.sh), [remote-run.sh](hosts/remote-run.sh), [db-profile.sql](../metrics/db-profile.sql) |
+| App 실행 | [app.sh](hosts/app.sh), [nginx.conf](../environment/nginx.conf), [metrics.sh](../metrics/metrics.sh) |
+| 첫 화면·DB 지연 조사 | [probes](probes/)의 [사전 조회](probes/preflight_items.py), [대기 표본 수집](probes/wait_probe.py), [시작 시각 분석](probes/analyze_start.py), [DB 시계 측정](probes/clock_probe.sql) |
+
+- **Client** — ubuntu 계정으로 `bash client.sh`를 실행한다. 생성한 Python·JS 파일과 `.pgpass`(권한 600), `init.sql`, 테스트 직원용 `password`, 인증서의 공개 부분을 전송한다. 새 DB인지 확인한 뒤 `PGSSLMODE=require psql -h "$DB" -U postgres -v ON_ERROR_STOP=1 -f init.sql`로 한 번만 초기화한다.
+- **App** — JAR 7개, `web`, `outbox`, 변환한 `compose.json`, `cert`를 보낸다. 전용 RDS를 쓰므로 App에 복사한 `metrics.sh`에서만 로컬 PostgreSQL 컨테이너 확인 줄을 제외한다. `sudo docker build -t erp250-relay outbox` 후 `sudo systemd-run --unit=erpstack bash /home/ubuntu/app.sh`를 실행한다. 기동 로그와 디스크 잔량을 확인한다.
 - **사전 검증** — Client에서 `venv/bin/python races.py`를 실행하고 Chrome 실행 경로를 remote-run.sh와 같이 설정해 `venv/bin/python run.py --smoke`로 주문번호와 화면을 대조한다. 재고 불일치나 외부 수신자가 있으면 중단한다.
 - **본 실행** — Client에서 `sudo systemd-run --unit=erp250 --uid=ubuntu -p LimitNOFILE=8192 bash /home/ubuntu/remote-run.sh`를 실행한다. `journalctl -u erp250`과 complete 파일에서 종료 코드를 확인한다. 99는 업무 오류가 기준을 넘은 경우다. 종료 후 20초 시점의 DB와 시작 기록을 비교한다.
 
@@ -25,11 +31,11 @@ App의 Grafana는 로컬 18301 포트로만 제공한다. SSH 터널을 통해 �
 
 ## 알림과 DB 지표를 포함하는 회차
 
-App용 `compose.json`을 만든 디렉터리에서 `python3 "$P/enable-metrics.py"`를 실행한다. 새 스택마다 키를 생성하고 `metrics-token`은 App에만 권한 600으로 복사한다. App에서는 [metrics.sh](../metrics.sh)를 root로 실행한다.
+App용 `compose.json`을 만든 디렉터리에서 `python3 "$P/metrics/enable-metrics.py"`를 실행한다. 새 스택마다 키를 생성하고 `metrics-token`은 App에만 권한 600으로 복사한다. App에서 [app.sh](hosts/app.sh)를 root로 실행하면 [metrics.sh](../metrics/metrics.sh)도 함께 실행된다.
 
 ### 버전별 수집 기준
 
-12월 21일 교차 검증에서는 두 버전에 [같은 설정](../enable-metrics.py)을 적용했다. **부품·알림 지표는 최종 버전(B)에서만 수집할 수 있다.**
+12월 21일 교차 검증에서는 두 버전에 [같은 설정](../metrics/enable-metrics.py)을 적용했다. **부품·알림 지표는 최종 버전(B)에서만 수집할 수 있다.**
 
 | 확인 항목 | 최초 A (1·4·5회차) | 최종 B (2·3·6회차) |
 |---|---|---|
@@ -56,8 +62,8 @@ Gateway·알림·부품만 교체한 실험은 [알림 개선 후 재검증](htt
 SSH 터널을 연결하고 테스트용 Grafana 암호를 실행 디렉터리의 `metrics/grafana.key`에 권한 600으로 저장한다. 다음 두 명령에서 시작·종료 시각은 250명 유지 구간의 Unix 밀리초다.
 
 ```bash
-python3 "$P/grafana.py" "$START_MS" "$END_MS" api.png
-python3 "$P/grafana.py" "$START_MS" "$END_MS" delivery.png delivery
+python3 "$P/metrics/grafana.py" "$START_MS" "$END_MS" api.png
+python3 "$P/metrics/grafana.py" "$START_MS" "$END_MS" delivery.png delivery
 ```
 
 ## 지연 원인 확인
@@ -91,18 +97,18 @@ python3 "$P/grafana.py" "$START_MS" "$END_MS" delivery.png delivery
 
 | 구분 | 버전 파일 | 교체 대상 |
 |---|---|---|
-| A · 최초 | [versions](../versions) | 12월 18일에 보관한 빌드 |
-| B · 최종 | [versions-2026-12-21](../versions-2026-12-21) | Gateway, 부품, 알림, 판매, 구매, 재고 |
+| A · 최초 | [versions](../environment/versions) | 12월 18일에 보관한 빌드 |
+| B · 최종 | [versions-2026-12-21](../environment/versions-2026-12-21) | Gateway, 부품, 알림, 판매, 구매, 재고 |
 
 각 파일에는 인증과 프론트엔드를 포함한 8개 커밋이 있다. [준비 조건](../README.md#실행-전-확인)에 따라 `ERP_ROOT`를 지정하고 각 저장소에서 두 파일의 커밋을 읽을 수 있는지 확인한다. 아래 명령은 infra 루트에서 실행한다. 기존 빌드가 없으면 A도 소스에서 다시 빌드한다.
 
 ```bash
 P="$PWD/performance/business"
 WORK="$(mktemp -d)"
-ERP_VERSIONS_FILE="$P/versions" bash "$P/stage.sh" "$WORK/A"
-ERP_VERSIONS_FILE="$P/versions-2026-12-21" bash "$P/stage.sh" "$WORK/B"
-cmp "$P/versions" "$WORK/A/versions"
-cmp "$P/versions-2026-12-21" "$WORK/B/versions"
+ERP_VERSIONS_FILE="$P/environment/versions" bash "$P/stage.sh" "$WORK/A"
+ERP_VERSIONS_FILE="$P/environment/versions-2026-12-21" bash "$P/stage.sh" "$WORK/B"
+cmp "$P/environment/versions" "$WORK/A/versions"
+cmp "$P/environment/versions-2026-12-21" "$WORK/B/versions"
 ```
 
 인증 JAR과 프론트 빌드는 한 벌만 사용한다. A와 B의 `outbox/`를 각각 빌드해 전송기 이미지 두 개를 준비한다. 버전별로 JAR 6개와 전송기 이미지를 한 세트로 관리한다.
@@ -111,8 +117,8 @@ cmp "$P/versions-2026-12-21" "$WORK/B/versions"
 
 - [생성 절차](#생성)를 따르되 전용 스택 복사본에서 **두 EC2의 종료 예약**을 확인한다. 기본 100분은 본 시험만 126분인 여섯 회차를 마치기에 짧다. 당시에는 두 호스트 모두 260분, 루트 디스크는 암호화된 gp3 20GiB(종료 시 삭제)로 설정했다. 완료 후에는 예약을 기다리지 않고 [정리](#정리)한다.
 - 서울 리전에서 App과 Client는 각각 `m7i-flex.large`(2a), PostgreSQL 17.12는 `db.t4g.micro`(2c)였다. 서브넷 그룹만으로 DB 위치가 정해지지 않으므로 생성 후 실제 가용 영역을 기록한다. RDS Enhanced Monitoring 수집 간격은 1초였다.
-- `$WORK/B`에서 `python3 "$P/sandbox.py"`를 한 번 실행하고 [생성 절차](#생성)의 `aws/prepare.py`로 공통 설정을 만든다. [지표 설정](#알림과-db-지표를-포함하는-회차)은 한 번만 적용하고, 회차마다 [버전별 수집 기준](#버전별-수집-기준)에 따라 확인한다.
-- `nginx.conf`는 `$P`에서, `preflight_items.py`는 `$P/aws`에서 복사한다. `$WORK/B/password`는 Client 실행 디렉터리로 복사한다. Gateway·부품·판매·재고는 두 버전 모두 JVM GC와 safepoint 로그를 남겼다.
+- `$WORK/B`에서 `python3 "$P/environment/sandbox.py"`를 한 번 실행하고 [생성 절차](#생성)의 `aws/prepare.py`로 공통 설정을 만든다. [지표 설정](#알림과-db-지표를-포함하는-회차)은 한 번만 적용하고, 회차마다 [버전별 수집 기준](#버전별-수집-기준)에 따라 확인한다.
+- `nginx.conf`는 `$P/environment`에서, `preflight_items.py`는 `$P/aws/probes`에서 복사한다. `$WORK/B/password`는 Client 실행 디렉터리로 복사한다. Gateway·부품·판매·재고는 두 버전 모두 JVM GC와 safepoint 로그를 남겼다.
 - 공통 실행기는 [infra 726645a](https://github.com/Hyundai-Autoever-4th-ERP/infra/tree/726645aefcd966ba7787a26eeeb029b49acdf8dd/performance/business)의 `run.py`, `business.js`, `report.py`를 사용했다. k6는 1.4.2였다. `prepare.py`가 생성한 **Client용 복사본**에서만 아래처럼 `ms` 뒤에 대기 시간, 기록 시각, 수신 시간을 추가했다. 두 버전 모두 API p95 계산에는 `ms`를 쓴다.
 
 ```js

@@ -27,32 +27,14 @@ pipeline {
                 }
                 sh 'docker compose config --quiet'
                 sh '''
-                    sh ci/check-monitoring.sh
-                    sh ci/test-pools.sh
-                    sh ci/test-domain-recovery.sh
-                    sh ci/test-ssm-deployment-history.sh
-                    tar -cf - ci deploy monitoring | docker run --rm -i -w /workspace python:3.13-alpine sh -ec '
+                    sh ci/monitoring/check-monitoring.sh
+                    sh ci/deploy/test-pools.sh
+                    sh ci/deploy/test-domain-recovery.sh
+                    sh ci/deploy/test-ssm-deployment-history.sh
+                    tar -cf - ci deploy monitoring performance/business | docker run --rm -i -w /workspace python:3.13-alpine sh -ec '
                         apk add --no-cache curl nodejs
                         tar -xf -
-                        node --test ci/test-cors.cjs
-                        sh ci/test-gateway-release.sh
-                        python -B ci/test-gateway-recovery.py
-                        python -B ci/test-dev-disk.py
-                        python -B ci/test-jenkins-metrics.py
-                        python -B ci/test-aws-alarms.py
-                        python -B ci/test-cloud-metrics.py
-                        python -B ci/test-external-watch.py
-                        python -B ci/test-restore-check.py
-                        python -B ci/test-restore-drill.py
-                        python -B ci/test-business-probe.py
-                        python -B ci/test-item-warmup.py
-                        python -B ci/test-stack-watch.py
-                        python -B ci/test-redis-metrics.py
-                        python -B ci/test-ecr-retention.py
-                        python -B ci/test-cost-budget.py
-                        python -B ci/test-db-sessions.py
-                        python -B ci/test-gateway-sales-smoke.py
-                        python -B ci/test-blue-green.py RecoveryTest
+                        sh ci/run-tests.sh
                     '
                 '''
                 sh 'docker build -f api-gateway/Dockerfile -t "$LOCAL_IMAGE" .'
@@ -60,7 +42,7 @@ pipeline {
         }
         stage('Gateway health') {
             steps {
-                sh './ci/check-gateway.sh "$LOCAL_IMAGE"'
+                sh './ci/gateway/check-gateway.sh "$LOCAL_IMAGE"'
             }
         }
     }

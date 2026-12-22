@@ -9,8 +9,8 @@ if ! mkdir .business-run-started; then
   echo "Already started in this directory. Preserve the existing results." >&2
   exit 1
 fi
-cp "$src/business.js" .
-venv/bin/python "$src/collect.py" before.json
+cp "$src/scenarios/business.js" .
+venv/bin/python "$src/analysis/collect.py" before.json
 (
   while true; do
     date +%s
@@ -23,8 +23,8 @@ sampler=$!
 trap 'kill "$sampler" 2>/dev/null || true' EXIT
 code=0
 venv/bin/python -u "$src/run.py" || code=$?
-venv/bin/python "$src/collect.py" after.json
+venv/bin/python "$src/analysis/collect.py" after.json
 sleep 20
-venv/bin/python "$src/collect.py" settled.json
+venv/bin/python "$src/analysis/collect.py" settled.json
 echo "exit=$code"
 exit "$code"
