@@ -38,16 +38,18 @@ Path("init.sql").write_text(sql)
 Path(".pgpass").write_text(
     db + ":5432:*:postgres:" + Path("pw").read_text().strip() + "\n"
 )
-for f in [
-    "races.py",
-    "collect.py",
-    "run.py",
-    "business.js",
-    "search.js",
-    "report.py",
-    "number_race.py",
+# Client scripts share one working directory. Keep their imports and k6 paths local.
+for script in [
+    src / "run.py",
+    src / "scenarios/races.py",
+    src / "scenarios/number_race.py",
+    src / "scenarios/business.js",
+    src / "scenarios/search.js",
+    src / "analysis/collect.py",
+    src / "analysis/report.py",
 ]:
-    s = (src / f).read_text().replace("localhost:18443", ip + ":18443")
+    f = script.name
+    s = script.read_text().replace("localhost:18443", ip + ":18443")
     # Replace the Docker psql wrapper only in the three database readers.
     if f in {"races.py", "collect.py", "run.py"}:
         s, n = re.subn(

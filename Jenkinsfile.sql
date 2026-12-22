@@ -1,7 +1,7 @@
 def reportStatus(String state, String buildLink) {
     withEnv(["SQL_STATE=$state", "SQL_BUILD_URL=$buildLink"]) {
         withCredentials([usernamePassword(credentialsId: 'erp-ci-reader', usernameVariable: 'GH_USER', passwordVariable: 'GH_PASSWORD')]) {
-            return sh(returnStatus: true, script: 'docker run --rm -i -e ERP_SERVICE -e PR_NUMBER -e EXPECTED_SHA -e BASE_SHA -e SQL_STATE -e SQL_BUILD_URL -e GH_PASSWORD python:3.13-alpine python - < infra/ci/report-sql-status.py')
+            return sh(returnStatus: true, script: 'docker run --rm -i -e ERP_SERVICE -e PR_NUMBER -e EXPECTED_SHA -e BASE_SHA -e SQL_STATE -e SQL_BUILD_URL -e GH_PASSWORD python:3.13-alpine python - < infra/ci/sql/report-sql-status.py')
         }
     }
 }
@@ -26,7 +26,7 @@ pipeline {
                     }
                 }
                 withCredentials([usernamePassword(credentialsId: 'erp-ci-reader', usernameVariable: 'GH_USER', passwordVariable: 'GH_PASSWORD')]) {
-                    sh 'docker run --rm -i -e GH_PASSWORD python:3.13-alpine python - < infra/ci/list-sql-prs.py > open-prs'
+                    sh 'docker run --rm -i -e GH_PASSWORD python:3.13-alpine python - < infra/ci/sql/list-sql-prs.py > open-prs'
                 }
             }
         }

@@ -10,7 +10,7 @@
 
 개발 API 기본 주소는 `https://cog-erp.duckdns.org`입니다. 루트 경로(`/`)는 404를 반환하므로 API를 실행할 때는 통합 Swagger를 사용합니다.
 
-[성능 비교](#주요-검증-및-성능-개선-결과) · [로컬 실행](#로컬-개발-환경) · [배포와 복구](#배포와-복구) · [장애 확인](#모니터링과-장애-대응)
+[작업별 파일 위치](#저장소에서-작업할-위치) · [성능 비교](#주요-검증-및-성능-개선-결과) · [로컬 실행](#로컬-개발-환경) · [배포와 복구](#배포와-복구) · [장애 확인](#모니터링과-장애-대응)
 
 ## 시스템 아키텍처
 
@@ -138,22 +138,23 @@ DuckDNS에서 각 도메인은 해당 EC2의 고정 IP를 가리킵니다. 개�
 | 용도 | 호스트 | 서버 설정 |
 | --- | --- | --- |
 | API · Swagger | `cog-erp.duckdns.org` | [`/etc/nginx/conf.d/zz-cog-erp.conf`](deploy/nginx/cog-erp.conf) |
-| Grafana | `cog-monitor.duckdns.org` | [`/etc/nginx/conf.d/zz-cog-monitor.conf`](monitoring/setup-https.sh) |
+| Grafana | `cog-monitor.duckdns.org` | [`/etc/nginx/conf.d/zz-cog-monitor.conf`](monitoring/nginx/setup-https.sh) |
 | Jenkins | `cog-jenkins.duckdns.org` | [`/opt/erp-jenkins-edge/zz-cog-jenkins.conf`](deploy/nginx/cog-jenkins.conf) |
 
 </details>
 
 ### 저장소에서 작업할 위치
 
-| 경로 | 관리하는 내용 |
+| 작업 | 먼저 볼 곳 |
 | --- | --- |
-| [`api-gateway/`](api-gateway/) | [공개 경로와 CORS 설정](api-gateway/src/main/resources/application.yml), JWT 검증, 계정 차단 |
-| [`ci/`](ci/) | Gateway·Swagger·CORS 검사와 배포 회귀 테스트 |
-| [`deploy/`](deploy/) | [EC2 배포](deploy/deploy-service.sh), 슬롯 전환과 복구, Nginx 설정 |
-| [`jenkins/`](jenkins/) · [`vars/`](vars/) · [`resources/erp/`](resources/erp/) | Jenkins 초기 설정, 공통 파이프라인, 빌드와 SSM 배포 스크립트 |
-| [`monitoring/`](monitoring/) · [`outbox/`](outbox/) | 모니터링과 경보 설정, 업무 이벤트 전송과 재시도 |
-| [`performance/business/`](performance/business/) | 업무 부하 테스트, 동시 요청 검증, 결과 집계 |
-| [`compose.yaml`](compose.yaml) · [`compose.dev.yaml`](compose.dev.yaml) · [`compose.blue-green.yaml`](compose.blue-green.yaml) | 로컬 구성, 개발 서버 구성, 서비스별 슬롯과 네트워크 |
+| API 경로·CORS·인증 변경 | [Gateway 설정](api-gateway/src/main/resources/application.yml) · [인증, 경로 변환, 요청 추적](api-gateway/) |
+| 빌드 실패 원인 확인 | [CI 검사별 실행 방법](ci/) · [Gateway](ci/gateway/) · [배포](ci/deploy/) · [모니터링](ci/monitoring/) · [AWS](ci/aws/) · [SQL](ci/sql/) |
+| 배포·복구와 서버 설정 | [블루·그린 배포](deploy/) · [서버 초기 설정](deploy/bootstrap/) · [Nginx](deploy/nginx/) · [이미지 정리](deploy/images/) · [진단](deploy/diagnostics/) |
+| Jenkins 공통 절차 변경 | [초기 설정](jenkins/) · [서비스 파이프라인](vars/erpService.groovy) · [빌드·배포 스크립트](resources/erp/) |
+| 장애 원인 확인 | [지표 수집](monitoring/collectors/) · [경보](monitoring/prometheus/) · [Grafana 화면](monitoring/dashboards/) · [로그 검색](monitoring/logs/) · [설치와 운영](monitoring/) |
+| 알림 발송과 재시도 확인 | [Outbox 전송기](outbox/) · [수신자 조회](outbox/recipients.sql) |
+| 부하 테스트 재현 | [실행 순서](performance/business/) · [시나리오](performance/business/scenarios/) · [지표 수집](performance/business/metrics/) · [결과 분석](performance/business/analysis/) · [AWS 환경](performance/business/aws/) |
+| 컨테이너·DB 설정 확인 | [로컬](compose.yaml) · [개발 서버](compose.dev.yaml) · [블루·그린 슬롯](compose.blue-green.yaml) · [로컬 DB 초기화](postgres/init.sql) |
 
 ## 로컬 개발 환경
 
@@ -221,7 +222,7 @@ Authorization: Bearer <로그인 응답의 data.accessToken>
 
 1. **전환 전**에 새 슬롯을 기동하고 API를 검사합니다. 통과하면 Nginx가 새 요청을 해당 슬롯으로 보냅니다.
 2. **전환 직후**에 공개 HTTPS 경로로 요청해 응답과 슬롯을 확인합니다. 검사에 실패하면 이전 슬롯으로 복원하고 다시 검사합니다. 단, DNS 조회 실패로 응답을 확인할 수 없다면 두 슬롯을 유지하고 배포 확정을 보류합니다.
-3. **Gateway 배포**에서는 Jenkins가 [로그인 CORS 사전 요청](ci/check-cors.cjs)과 [Swagger 실행](ci/check-swagger.cjs)을 차례로 검사합니다. 두 검사가 모두 통과해야 배포를 확정합니다.
+3. **Gateway 배포**에서는 Jenkins가 [로그인 CORS 사전 요청](ci/gateway/check-cors.cjs)과 [Swagger 실행](ci/gateway/check-swagger.cjs)을 차례로 검사합니다. 두 검사가 모두 통과해야 배포를 확정합니다.
 4. **확정 시** 기존 Nginx 연결 처리가 끝나면 이미지 식별값(digest)을 기록하고 이전 슬롯을 중지합니다.
 
 <details>
@@ -248,7 +249,7 @@ Authorization: Bearer <로그인 응답의 data.accessToken>
 - 세 응답이 모두 Swagger와 같은 슬롯에서 2xx 또는 403으로 왔고 허용·차단 조건을 어기면 이전 슬롯으로 복원합니다. 응답이 없거나 슬롯이 다르거나 302·401·500처럼 판정할 수 없는 응답이 하나라도 있으면 확정을 보류합니다.
 - Jenkins **Console Output**의 `CORS` 행에는 시작 시각(UTC), 시도 번호, 연결 단계, 소요 시간(ms), 상태 코드, 슬롯과 요청 ID가 남습니다. 응답을 받지 못하면 네트워크 오류 코드를 확인합니다.
 
-**Swagger 검사**는 본사 직원으로 로그인한 뒤 브라우저에서 공급사·발주·판매 주문·부품·알림 목록을 실행합니다. [배포 판정 스크립트](ci/check-gateway-release.sh)가 이전 슬롯으로 복원하면 CORS와 Swagger를 다시 검사합니다.
+**Swagger 검사**는 본사 직원으로 로그인한 뒤 브라우저에서 공급사·발주·판매 주문·부품·알림 목록을 실행합니다. [배포 판정 스크립트](ci/gateway/check-gateway-release.sh)가 이전 슬롯으로 복원하면 CORS와 Swagger를 다시 검사합니다.
 
 </details>
 
