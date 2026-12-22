@@ -1,5 +1,5 @@
 #!/bin/sh
-# Apply from the checked-out monitoring directory on the development EC2.
+# monitoring/stage.sh로 준비한 파일을 개발 EC2의 /opt/erp/monitoring에 복사한 뒤 그곳에서 ./activate.sh를 실행한다.
 set -eu
 cd "$(dirname "$0")"
 test -s /etc/nginx/erp-gateway-route.inc
