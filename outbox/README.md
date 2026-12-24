@@ -54,7 +54,7 @@ SET status = 'RETRY', attempt_count = 0, next_attempt_at = now(), last_error = N
 WHERE status = 'FAILED' AND event_id = :'event_id';
 ```
 
-단위 테스트는 Dockerfile과 같은 psycopg 환경에서 `python -m unittest discover -s outbox`로 실행한다.
+단위 테스트는 [Dockerfile](Dockerfile)과 같은 psycopg 환경을 준비한 뒤 로컬 저장소 루트에서 `python -m unittest discover -s outbox`로 실행한다.
 
 ## 단체 알림의 일부가 실패하면
 
