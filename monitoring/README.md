@@ -40,7 +40,7 @@
 | Gateway 지표가 1분 이상 끊김 | 활성 슬롯과 `127.0.0.1:19091/actuator/prometheus` 응답을 확인한다. 내부 Nginx가 외부 요청과 같은 슬롯 설정을 읽는다. |
 | Redis 조회가 실패하거나 Gateway 수집은 정상인데 Redis 지표만 누락된 상태가 45초 이상 지속 | Gateway 전용 계정의 연결과 차단 키 조회 권한을 확인한다. 15초마다 `EXISTS blocked:infra-check`를 실행하며 키가 없어도 명령이 성공하면 정상이다. |
 | 특정 서비스만 1분 이상 실패 | 공개 도메인의 해당 `/health/서비스명`과 서비스 로그를 확인한다. 6개가 함께 실패하면 DNS, TLS와 Nginx도 확인한다. |
-| 같은 Gateway 라우트에 속한 URL의 최근 5분간 5xx 합계가 3건 이상인 상태가 30초간 지속 | 사용자에게 응답 헤더의 `X-Request-Id`만 받아 Gateway 로그의 `requestId`로 찾는다. 연동한 서비스에서는 같은 값으로 요청을 따라갈 수 있다. |
+| 같은 Gateway 라우트에 속한 URL의 최근 5분간 5xx 합계가 3건 이상인 상태가 30초간 지속 | 사용자에게 응답 헤더의 `X-Request-Id`만 받아 [Gateway 로그에서 같은 요청 ID를 찾는다](logs/README.md#부품-조회가-503으로-실패했다면). 연동한 서비스에서도 같은 `requestId`로 조회한다. |
 
 [경보 규칙](prometheus/alerts.yml)의 현재 상태는 Prometheus의 `/alerts`에서 확인한다. 응답 시간 패널은 Gateway가 응답을 시작할 때까지 걸린 시간을 보여 준다. 스트림을 열어 둔 시간은 제외한다.
 

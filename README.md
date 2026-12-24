@@ -10,7 +10,7 @@
 
 개발 API 기본 주소는 `https://cog-erp.duckdns.org`입니다. 루트 경로(`/`)는 404를 반환하므로 API를 실행할 때는 통합 Swagger를 사용합니다.
 
-[작업별 파일 위치](#저장소에서-작업할-위치) · [성능 비교](#주요-검증-및-성능-개선-결과) · [로컬 실행](#로컬-개발-환경) · [배포와 복구](#배포와-복구) · [장애 확인](#모니터링과-장애-대응)
+[로컬 실행](#로컬-개발-환경) · [작업별 파일 위치](#저장소에서-작업할-위치) · [로컬 테스트](ci/README.md#로컬에서-다시-확인하기) · [성능 비교](#주요-검증-및-성능-개선-결과) · [배포와 복구](#배포와-복구) · [장애 확인](#모니터링과-장애-대응)
 
 ## 시스템 아키텍처
 
@@ -147,13 +147,13 @@ DuckDNS에서 각 도메인은 해당 EC2의 고정 IP를 가리킵니다. 개�
 
 | 작업 | 먼저 볼 곳 |
 | --- | --- |
-| API 경로·CORS·인증 변경 | [Gateway 설정](api-gateway/src/main/resources/application.yml) · [인증, 경로 변환, 요청 추적](api-gateway/) |
-| 빌드 실패 원인 확인 | [CI 검사별 실행 방법](ci/) · [Gateway](ci/gateway/) · [배포](ci/deploy/) · [모니터링](ci/monitoring/) · [AWS](ci/aws/) · [SQL](ci/sql/) |
-| 배포·복구와 서버 설정 | [블루·그린 배포](deploy/) · [서버 초기 설정](deploy/bootstrap/) · [Nginx](deploy/nginx/) · [이미지 정리](deploy/images/) · [진단](deploy/diagnostics/) |
+| API 경로·CORS·인증 변경 | [Gateway 설정](api-gateway/src/main/resources/application.yml) · [인증, 경로 변환, 요청 추적](api-gateway/) · [변경 후 테스트](api-gateway/README.md#변경-후-확인) |
+| 빌드 실패 원인 확인 | [CI 검사별 실행 방법](ci/README.md#로컬에서-다시-확인하기) · [Gateway](ci/gateway/) · [배포](ci/deploy/) · [모니터링](ci/monitoring/) · [AWS](ci/aws/) · [SQL](ci/sql/) |
+| 배포·복구와 서버 설정 | [배포 중단 시 복구](#배포가-멈췄을-때) · [배포 파일 준비](deploy/README.md#서버에-설치할-파일-준비) · [서버 초기 설정](deploy/bootstrap/) · [Nginx](deploy/nginx/) · [이미지 정리](deploy/images/) · [진단](deploy/diagnostics/) |
 | Jenkins 공통 절차 변경 | [초기 설정](jenkins/) · [서비스 파이프라인](vars/erpService.groovy) · [빌드·배포 스크립트](resources/erp/) |
-| 장애 원인 확인 | [지표 수집](monitoring/collectors/) · [경보](monitoring/prometheus/) · [Grafana 화면](monitoring/dashboards/) · [로그 검색](monitoring/logs/) · [설치와 운영](monitoring/) |
-| 알림 발송과 재시도 확인 | [Outbox 전송기](outbox/) · [수신자 조회](outbox/recipients.sql) |
-| 부하 테스트 재현 | [실행 순서](performance/business/) · [시나리오](performance/business/scenarios/) · [지표 수집](performance/business/metrics/) · [결과 분석](performance/business/analysis/) · [AWS 환경](performance/business/aws/) |
+| 장애 원인 확인 | [경보별 확인 순서](monitoring/README.md#경보가-발생했을-때) · [요청 ID로 로그 찾기](monitoring/logs/README.md#부품-조회가-503으로-실패했다면) · [지표 수집과 대시보드 설정](monitoring/README.md#작업별-파일-위치) |
+| 알림 발송과 재시도 확인 | [알림 지연 확인](monitoring/README.md#알림이-늦을-때) · [Outbox 전송 실패 확인](outbox/README.md#실패-확인) · [수신자 조회](outbox/recipients.sql) |
+| 부하 테스트 재현 | [로컬 준비 사항](performance/business/README.md#실행-전-확인) · [실행 순서](performance/business/README.md#준비와-실행) · [시나리오](performance/business/scenarios/) · [지표 수집](performance/business/metrics/) · [결과 분석](performance/business/analysis/) · [AWS 환경](performance/business/aws/) |
 | 컨테이너·DB 설정 확인 | [로컬](compose.yaml) · [개발 서버](compose.dev.yaml) · [블루·그린 슬롯](compose.blue-green.yaml) · [로컬 DB 초기화](postgres/init.sql) |
 
 ## 로컬 개발 환경
